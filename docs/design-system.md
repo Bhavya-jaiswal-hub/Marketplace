@@ -1,148 +1,227 @@
-# Multi-Vendor Marketplace - Frontend Design System & UI Specification
+# Multi-Vendor Clothing & Apparel Marketplace - Mobile Design System & UI Specification
 
-**Version:** 1.0.0  
-**Status:** Approved Design Baseline  
-**Scope:** Customer Web Storefront, Seller Portal, and Super Admin Dashboards  
-
----
-
-## 1. Design Philosophy & Visual Language
-
-The design system establishes a **modern, high-performance, and visually captivating** e-commerce experience. It combines sleek modern minimalism with subtle glassmorphism, rich tactile micro-interactions, and high-density information architecture.
-
-### Core Principles
-1. **Visual Distinction**: Avoid generic template styling. Use bespoke gradients, soft layered shadows, and crisp typography to create an immediate impression of luxury and quality.
-2. **Predictable Consistency**: Every button, input, product card, status badge, and price display must follow strict shared tokens across all views.
-3. **Frictionless Trust**: Clear verification indicators for independent sellers, transparent stock indicators (*"Only 8 left"*), and distinct financial summaries (MRP vs Discounted Price vs GST).
+**Version:** 2.0.0 (Mobile-First / React Native)  
+**Visual Identity:** Direction D — Warm Earthy Artisan & Family Apparel  
+**Target Platform:** React Native / Expo (iOS & Android) with NativeWind v4  
+**Audience:** Adults (18+): students and parents shopping for Men, Women, and Kids clothing  
+**Sellers:** Long-standing local shopkeepers (not corporate brands) with phone-shot photography  
 
 ---
 
-## 2. Typography System
+## 1. Visual Identity Rationale & Context
 
-The typography is built on Google Fonts:
-- **Heading & Display Font**: `Plus Jakarta Sans` (Geometric, clean, modern, high impact)
-- **Body, UI & Forms Font**: `Inter` (Exceptional readability, balanced x-height at all sizes)
-- **Data & Monospace Font**: `JetBrains Mono` (SKUs, Order IDs, PIN Codes, Tracking Numbers)
+### 1.1 The Marketplace Reality
+1. **The Merchant Context:** Our sellers are independent, multi-generational local shopkeepers. Their garment images will be taken on smartphones in diverse shop lighting. If placed against cold, stark white (`#FFFFFF`) with tech indigo buttons, the images look amateur and jarring. 
+2. **The Quiet Gallery Canvas:** By framing products against a warm, cream silk canvas (`#FAF7F2`) with natural linen hairline borders (`#E8E2D8`), uneven phone-shot photography immediately feels intentional, organic, and grounded.
+3. **Tone of Voice:** Warm, friendly, trustworthy, quiet. The UI is a restrained canvas; the fabrics, weaves, and garments are the hero.
+4. **Family Demographics:** The marketplace serves Men, Women, and Kids. Earthy terracotta, olive, and warm espresso create an inviting, unisex, family-friendly space that avoids feeling either overly corporate or juvenile.
 
-### Type Scale & Hierarchy
+---
 
-| Token | Size | Line Height | Weight | Letter Spacing | Usage |
+## 2. Color System & Semantic Tokens
+
+### 2.1 Master Color Palette
+
+| Token Key | Hex Value | Name | Semantic Role & Rules |
+|---|---|---|---|
+| `colors.canvas` | `#FAF7F2` | Cream Silk | Global app background; softens phone photography. |
+| `colors.surface` | `#FFFFFF` | Pure White | Elevated card canvases, bottom sheets, search inputs. |
+| `colors.surfaceSubtle` | `#F5F0E6` | Soft Linen Tint | Secondary container fills, chip backgrounds. |
+| `colors.border` | `#E8E2D8` | Natural Linen | 1px hairline card & section dividers (preferred over shadows). |
+| `colors.borderSubtle` | `#F0ECE4` | Hairline Muted | Table rows, inactive input borders. |
+| `colors.text.primary` | `#231F1C` | Warm Espresso | Headers, product titles, prices (**Never use pure #000000**). |
+| `colors.text.secondary` | `#6A635B` | Sandstone Taupe | "Sold by...", fabric details, delivery dates. |
+| `colors.text.muted` | `#9C948A` | Stone Muted | Inactive icons, placeholder hints. |
+| `colors.brand.primary` | `#C4593E` | Terracotta | Reserved strictly for buying CTAs (*"Add to Bag"*, *Checkout*). |
+| `colors.brand.deep` | `#B04A30` | Terracotta Deep | Pressed states & small text badges to guarantee WCAG AA 4.5:1+. |
+| `colors.trust.olive` | `#5D6C52` | Olive Leaf | Reserved strictly for trust, ratings & *"Verified Seller"* badges. |
+| `colors.sale.burgundy` | `#73222B` | Deep Burgundy | Reserved for discount badges (*"30% OFF"*), sale prices, low stock. |
+| `colors.status.error` | `#D92D20` | Ruby Crimson | Distinct validation error color (never confuse with sale or brand). |
+
+### 2.2 Semantic Color Separation Rule
+- **Terracotta (`#C4593E` / `#B04A30`)** = Action & Purchase.
+- **Olive (`#5D6C52`)** = Trust & Merchant Longevity (*"Since 1984"*).
+- **Burgundy (`#73222B`)** = Financial Advantage & Urgency (*"30% OFF"*, *"Only 2 left"*).
+- **Ruby Crimson (`#D92D20`)** = Validation Errors / System Alerts (completely separated from Burgundy discounts).
+
+---
+
+## 3. WCAG 2.1 Contrast Audit & Accessibility Rules
+
+| Text & Element Pair | Foreground | Background | Contrast Ratio | Compliance Status | Rule & Usage Requirement |
 |---|---|---|---|---|---|
-| `font-display-2xl` | 48px / 3rem | 1.1 | 800 (ExtraBold) | -0.025em | Main Hero headings, Marketing titles |
-| `font-display-xl` | 36px / 2.25rem | 1.2 | 700 (Bold) | -0.02em | Section titles, Hero subtitles |
-| `font-heading-lg` | 30px / 1.875rem | 1.25 | 700 (Bold) | -0.015em | Category titles, Product names (PDP) |
-| `font-heading-md` | 24px / 1.5rem | 1.3 | 600 (SemiBold) | -0.01em | Modal headers, Card section headers |
-| `font-heading-sm` | 20px / 1.25rem | 1.35 | 600 (SemiBold) | 0 | Sub-headers, Product grid card titles |
-| `font-body-lg` | 18px / 1.125rem | 1.5 | 400 / 500 | 0 | Lead paragraphs, Featured summaries |
-| `font-body-md` | 16px / 1rem | 1.5 | 400 / 500 | 0 | Standard body text, Form inputs, Buttons |
-| `font-body-sm` | 14px / 0.875rem | 1.45 | 400 / 500 | 0 | Secondary descriptions, Table data |
-| `font-caption` | 12px / 0.75rem | 1.4 | 500 / 600 | +0.01em | Badges, Timestamps, Helper text |
-| `font-mono-sm` | 13px / 0.8125rem| 1.4 | 500 | +0.02em | Order numbers (`#ORD-2026-8800`), SKUs |
+| Primary Text on Canvas | `#231F1C` | `#FAF7F2` | **15.2:1** | **PASS AAA** | Safe for all text sizes. |
+| Primary Text on Surface | `#231F1C` | `#FFFFFF` | **16.2:1** | **PASS AAA** | Safe for all card & modal text. |
+| Secondary Text on Canvas | `#6A635B` | `#FAF7F2` | **5.59:1** | **PASS AA** | Exceeds 4.5:1 standard for body text. |
+| Secondary Text on Surface | `#6A635B` | `#FFFFFF` | **5.97:1** | **PASS AA** | Safe for metadata and shop details. |
+| White Text on Primary CTA | `#FFFFFF` | `#C4593E` | **4.35:1** | **PASS AA (Large/Bold)** | **Rule:** Allowed **only** for bold/large labels ($\ge$16px semibold, e.g. "Add to Bag"). |
+| White Text on Brand Deep | `#FFFFFF` | `#B04A30` | **5.44:1** | **PASS AA (All)** | **Rule:** Must be used for small badges, pills, or pressed states. |
+| Olive on Canvas | `#5D6C52` | `#FAF7F2` | **5.33:1** | **PASS AA** | Safe for Verified Seller icons & text. |
+| Burgundy on Canvas | `#73222B` | `#FAF7F2` | **9.93:1** | **PASS AAA** | Exceptionally legible for discount pills. |
+| Error Red on White | `#D92D20` | `#FFFFFF` | **4.65:1** | **PASS AA** | High visibility for form errors. |
 
 ---
 
-## 3. Color Tokens & Palette
+## 4. Typography System (React Native Optimized)
 
-### 3.1 Primary Brand Tokens (Electric Indigo & Champagne Luxe)
-- **Primary / Brand**: `#4F46E5` (`indigo-600`)
-- **Primary Hover**: `#4338CA` (`indigo-700`)
-- **Primary Active / Dark**: `#3730A3` (`indigo-800`)
-- **Primary Subdued / Glow**: `rgba(79, 70, 229, 0.12)`
-- **Accent Gold (Luxury / Verified)**: `#D97706` / `#F59E0B` (Amber / Gold)
+### 4.1 Fonts Loaded
+To ensure 60fps performance and avoid memory bloat in React Native:
+1. **Headings & Brand:** `Fraunces_600SemiBold` only (from `@expo-google-fonts/fraunces`). Variable font weights are excluded to prevent binary bloat.
+2. **Body, UI, Prices, Buttons:** `Outfit` (loaded strictly in `400Regular`, `500Medium`, `600SemiBold` via `@expo-google-fonts/outfit`).
+3. **Indic Script Fallback:** `NotoSansDevanagari_400Regular` & `NotoSansDevanagari_500Medium` for seamless bilingual English + Hindi support.
 
-### 3.2 Neutral Palette (Clean Light Mode & Dark Surfaces)
+### 4.2 Type Scale
 
-```css
-:root {
-  /* Surface & Background */
-  --bg-app: #F8FAFC;              /* Crisp slate canvas */
-  --bg-surface: #FFFFFF;          /* Pure white card canvas */
-  --bg-surface-elevated: #FFFFFF; /* High elevation modal/dropdown */
-  --bg-surface-subtle: #F1F5F9;   /* Muted container / pill background */
-  
-  /* Borders & Dividers */
-  --border-subtle: #E2E8F0;       /* Light border */
-  --border-default: #CBD5E1;      /* Standard card border */
-  --border-focus: #6366F1;        /* Focused ring border */
+| Scale Token | Size (px) | Line Height (px) | Weight | Font Family | Usage |
+|---|---|---|---|---|---|
+| `display` | 32 | 38 | 600 | Fraunces | Hero banners, seasonal collection headers |
+| `h1` | 26 | 32 | 600 | Fraunces | Screen titles, category landing headers |
+| `h2` | 22 | 28 | 600 | Fraunces | Product title (PDP), section titles |
+| `h3` | 18 | 24 | 600 | Fraunces | Drawer headers, seller shop names |
+| `price` | 20 | 24 | 600 | Outfit | Selling price (terracotta or espresso) |
+| `button` | 16 | 22 | 600 | Outfit | "Add to Bag", checkout actions |
+| `body` | 16 | 22 | 400 | Outfit | Product descriptions, delivery terms |
+| `bodySmall`| 14 | 20 | 400 / 500 | Outfit | Size details, filter options |
+| `caption` | 12 | 16 | 500 | Outfit | "Sold by ...", SKU, stock badges |
 
-  /* Text & Typography */
-  --text-primary: #0F172A;        /* Deep slate black (highest contrast) */
-  --text-secondary: #475569;      /* Slate neutral body text */
-  --text-muted: #94A3B8;          /* Light caption / placeholder text */
-  --text-inverse: #FFFFFF;        /* White text on dark elements */
-}
+---
+
+## 5. Product Image Governance (3:4 Vertical Ratio)
+
+Marketplace consistency depends entirely on image standardization:
+
+1. **Aspect Ratio:** **Strictly 3:4 vertical ratio** (e.g., 300px $\times$ 400px, 600px $\times$ 800px). **Never 1:1 square.**
+2. **Container Background:** Every image container sits on `#FAF7F2` with `overflow: 'hidden'`.
+3. **Shared Component `<ProductImage />`:**
+   - Enforces 3:4 ratio via aspect-ratio styling.
+   - Applies `resizeMode="cover"` to ensure full-bleed presentation.
+   - Shows a subtle warm shimmer skeleton while loading.
+4. **Seller In-App Upload Tool:**
+   - Pre-upload cropping tool locked to 3:4 ratio.
+   - Seller guidelines embedded in upload flow: *"Photograph in natural daylight, plain background, one garment per photo."*
+
+---
+
+## 6. Component Rules & Interaction Specifications
+
+### 6.1 Product Card (Grid / Feed)
+- **Image:** 3:4 ratio `<ProductImage />` with rounded top corners (`radii.card = 12px`).
+- **Wishlist Heart:** Floating circular pill top-right with soft haptic feedback.
+- **Product Title:** Warm espresso (`#231F1C`), Outfit 500, max 2 lines with ellipsis.
+- **Pricing Line:**
+  - Active Price: Large `price` token in warm espresso or burgundy if on sale.
+  - Original MRP: Strikethrough in `text.secondary` (`#6A635B`).
+  - Discount Badge: Burgundy pill (`#F9ECEE` bg, `#73222B` text) e.g., *"25% OFF"*.
+- **Quiet Merchant Line:**
+  - *"Sold by Gupta Cloth Emporium · Since 1994"* in `text.secondary` (12px caption).
+
+### 6.2 Product Detail Page (PDP)
+- **Image Carousel:** Full-width 3:4 paging carousel with dot indicators.
+- **Color Swatches:**
+  - 36px circular swatches showing actual fabric colors.
+  - Active swatch features an outer ring in `#231F1C` with 2px padding, immediately updating the active image carousel.
+- **Size Selector Pills:**
+  - Minimum **48px touch targets** (`minHeight: 48, minWidth: 48`).
+  - Available: Outlined with 1px `colors.border` (`#E8E2D8`), text in `#231F1C`.
+  - Selected: Filled background `#231F1C`, text `#FFFFFF`.
+  - Low Stock: Subtle burgundy text below chip (*"Only 2 left"*).
+  - Out of Stock: Strikethrough diagonal line with dimmed text (`#9C948A`).
+- **"About This Shop" Trust Block:**
+  - Surface white card with 1px `#E8E2D8` border.
+  - Shop name, years in business (*"Serving patrons for 28 years"*), local city.
+  - Verified Seller badge in Olive (`#5D6C52`) with checkmark shield icon.
+- **Sticky Bottom Action Bar:**
+  - Positioned above the home indicator / safe area.
+  - Left side: Price summary.
+  - Right side: Full-width Terracotta CTA button (`#C4593E`, 16px semibold white text, 48px height) with *"Add to Bag"*.
+
+---
+
+## 7. Mobile Navigation Structure (Expo Router)
+
+```
+app/
+  (tabs)/
+    _layout.tsx        // Tab bar with 5 icons + warm active indicator
+    index.tsx          // Shop (Feed, Curated Collections, Hero)
+    categories.tsx     // Categories (Men, Women, Kids, Fabrics)
+    wishlist.tsx       // Saved items
+    bag.tsx            // Shopping Cart & Multi-vendor breakdown
+    profile.tsx        // Orders, Addresses, Returns, Settings
+  products/
+    [id].tsx           // Product Detail Page (PDP)
+  checkout/
+    index.tsx          // Checkout & Address selector
 ```
 
-### 3.3 Semantic & Feedback Status Tokens
-
-| Semantic Role | Background | Text / Icon | Border | Example Context |
-|---|---|---|---|---|
-| **Success / Verified** | `#ECFDF5` (`emerald-50`) | `#059669` (`emerald-600`) | `#A7F3D0` | In Stock, Verified Seller, Return Approved |
-| **Warning / Urgency** | `#FFFBEB` (`amber-50`) | `#D97706` (`amber-600`) | `#FDE68A` | Low Stock Alert (*"8 left"*), Pending Review |
-| **Danger / Destructive** | `#FEF2F2` (`rose-50`) | `#E11D48` (`rose-600`) | `#FECDD3` | Out of Stock, Order Cancelled, Form Error |
-| **Info / Progress** | `#EFF6FF` (`blue-50`) | `#2563EB` (`blue-600`) | `#BFDBFE` | Shipped, Processing, KYC in progress |
+- **Tab Bar Styling:**
+  - Background: Pure White (`#FFFFFF`) or Cream Silk (`#FAF7F2`) with 1px top border in `#E8E2D8`.
+  - Active Tab: Terracotta (`#C4593E`) icon + label.
+  - Inactive Tab: Taupe (`#6A635B`).
 
 ---
 
-## 4. Spacing, Radii, and Elevation
-
-### 4.1 Base 4px Spacing System
-`4px` (`xs`), `8px` (`sm`), `12px` (`md`), `16px` (`lg`), `20px` (`xl`), `24px` (`2xl`), `32px` (`3xl`), `48px` (`4xl`), `64px` (`5xl`).
-
-### 4.2 Border Radii
-- **`rounded-sm`**: `4px` (Tags, small pills)
-- **`rounded-md`**: `8px` (Inputs, buttons, small dropdowns)
-- **`rounded-lg`**: `12px` (Product cards, cart item containers)
-- **`rounded-xl`**: `16px` (Modals, banners, large feature cards)
-- **`rounded-full`**: `9999px` (Badges, avatar rings, floating pills)
-
-### 4.3 Shadows & Elevation
-- **Elevation 1 (Card Default)**: `0 1px 3px 0 rgba(0, 0, 0, 0.06), 0 1px 2px -1px rgba(0, 0, 0, 0.04)`
-- **Elevation 2 (Card Hover / Dropdown)**: `0 10px 25px -5px rgba(0, 0, 0, 0.08), 0 8px 10px -6px rgba(0, 0, 0, 0.04)`
-- **Elevation 3 (Modal / Cart Drawer)**: `0 20px 40px -15px rgba(0, 0, 0, 0.16)`
-- **Glow Shadow (Primary Accent)**: `0 0 20px -2px rgba(79, 70, 229, 0.35)`
-
----
-
-## 5. Reusable Component Guidelines
-
-### 5.1 Buttons
-- **Primary Button**: Solid `#4F46E5` background, white text, bold font, subtle hover scale (`scale-[1.02]`) and active tap effect (`scale-[0.98]`).
-- **Secondary Button**: Crisp `#F1F5F9` background, `#0F172A` text, hover `#E2E8F0`.
-- **Outline Button**: `#FFFFFF` background, 1.5px `#E2E8F0` border, `#0F172A` text, hover border `#CBD5E1`.
-- **Ghost Button**: Transparent background, text `#475569`, hover `#F8FAFC`.
-
-### 5.2 Form Inputs & Indian PIN Code Fields
-- Height: `44px` with `12px` horizontal padding.
-- Crisp border with smooth transition to `ring-2 ring-indigo-500/20 border-indigo-600`.
-- Integrated helper labels with automatic 6-digit Indian PIN code state/city autocomplete.
-
-### 5.3 Product Grid Cards
-- **Aspect Ratio**: 1:1 image container with smooth `scale-105` zoom transition on hover.
-- **Badges**:
-  - Discount Pill (e.g. `"-35% OFF"` in bold rose badge).
-  - Verified Seller Pill with shield icon.
-  - Low Stock Indicator (*"Only 5 left"* in amber).
-- **Price Format**: High-contrast bold current price (`₹4,999`) with muted strikethrough MRP (`₹7,999`) and savings amount.
-- **Quick Action**: 1-click `"Add to Cart"` button that triggers visual cart ripple and drawer slide-out.
-
-### 5.4 Slide-Over Cart Drawer
-- Multi-seller grouping with clear store name dividers.
-- Per-item quantity controls (`+` / `-`) with instantaneous optimistic price recalculation.
-- Free delivery progress meter and direct checkout button.
-
----
-
-## 6. Micro-Interactions & Animation Specs
+## 8. NativeWind v4 Tailwind Configuration Template
 
 ```typescript
-export const transitions = {
-  snappy: { type: 'spring', stiffness: 400, damping: 25 },
-  smooth: { duration: 0.25, ease: [0.16, 1, 0.3, 1] },
-  fade: { duration: 0.15, ease: 'easeInOut' },
+// mobile/tailwind.config.js
+module.exports = {
+  content: ["./app/**/*.{js,jsx,ts,tsx}", "./components/**/*.{js,jsx,ts,tsx}"],
+  presets: [require("nativewind/preset")],
+  theme: {
+    extend: {
+      colors: {
+        canvas: '#FAF7F2',
+        surface: {
+          DEFAULT: '#FFFFFF',
+          subtle: '#F5F0E6',
+        },
+        border: {
+          DEFAULT: '#E8E2D8',
+          subtle: '#F0ECE4',
+        },
+        espresso: {
+          DEFAULT: '#231F1C',
+          light: '#6A635B',
+          muted: '#9C948A',
+        },
+        terracotta: {
+          DEFAULT: '#C4593E',
+          deep: '#B04A30',
+          light: '#FAECE8',
+        },
+        olive: {
+          DEFAULT: '#5D6C52',
+          light: '#F0F3EE',
+          deep: '#4A5741',
+        },
+        burgundy: {
+          DEFAULT: '#73222B',
+          light: '#F9ECEE',
+          deep: '#5A1920',
+        },
+        status: {
+          error: '#D92D20',
+          errorLight: '#FEF3F2',
+        },
+      },
+      fontFamily: {
+        serif: ['Fraunces_600SemiBold'],
+        sans: ['Outfit_400Regular'],
+        'sans-medium': ['Outfit_500Medium'],
+        'sans-semibold': ['Outfit_600SemiBold'],
+        indic: ['NotoSansDevanagari_400Regular'],
+      },
+      borderRadius: {
+        card: '12px',
+        button: '12px',
+        sheet: '20px',
+      },
+      aspectRatio: {
+        '3/4': '3 / 4',
+      },
+    },
+  },
+  plugins: [],
 };
 ```
-
-- **Hover States**: All clickable elements must have a transition of `150ms ease-in-out`.
-- **Cart & Notification Badges**: Pulse animation on new item added.
-- **Skeletons & Loading**: Shimmer effect on placeholder boxes (`gradient-to-r from-slate-100 via-slate-200 to-slate-100`).
