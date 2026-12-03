@@ -3,8 +3,10 @@ import {
   NotFoundException,
   ForbiddenException,
   Logger,
+  Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
+import { StorageService } from '../storage/storage.service';
 import {
   ReportFilterDto,
   AuditLogQueryDto,
@@ -22,7 +24,10 @@ import {
 export class ReportingService {
   private readonly logger = new Logger(ReportingService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly storageService?: StorageService,
+  ) {}
 
   // ================= 1. OPERATIONAL & FINANCIAL REPORTS =================
 
@@ -775,6 +780,126 @@ export class ReportingService {
 
   // ================= 4. REPORT METADATA & EXPORTS =================
 
+  private csvEscape(value: unknown): string {
+    if (value === null || value === undefined) return '';
+    const str = typeof value === 'object' ? JSON.stringify(value) : String(value);
+    if (/[",\r\n]/.test(str)) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  }
+
+  private buildCsvFromReportData(reportType: string, reportData: any): string {
+    const data = reportData?.data ?? reportData ?? {};
+    const rows: any[] | undefined = Array.isArray(data)
+      ? data
+      : Array.isArray(data.items)
+        ? data.items
+        : Array.isArray(data.orders)
+          ? data.orders
+          : Array.isArray(data.settlements)
+            ? data.settlements
+            : Array.isArray(data.sellers)
+              ? data.sellers
+              : Array.isArray(data.products)
+                ? data.products
+                : Array.isArray(data.variants)
+                  ? data.variants
+                  : Array.isArray(data.verifications)
+                    ? data.verifications
+                    : undefined;
+
+    if (rows && rows.length > 0) {
+      const headers = Array.from(
+        new Set(rows.flatMap((row) => Object.keys(row || {}))),
+      );
+      const headerLine = headers.map((h) => this.csvEscape(h)).join(',');
+      const dataLines = rows.map((row) =>
+        headers.map((h) => this.csvEscape(row?.[h])).join(','),
+      );
+      return [headerLine, ...dataLines].join('\r\n');
+    }
+
+    const summaryEntries = Object.entries(data).filter(
+      ([, val]) => !Array.isArray(val),
+    );
+    if (summaryEntries.length > 0) {
+      const lines = ['metric,value'];
+      for (const [k, v] of summaryEntries) {
+        lines.push(`${this.csvEscape(k)},${this.csvEscape(v)}`);
+      }
+      return lines.join('\r\n');
+    }
+
+    return `reportType,status\r\n${this.csvEscape(reportType)},EMPTY`;
+  }
+
+  private buildMinimalPdfBuffer(title: string, csvBody: string): Buffer {
+    const safeLines = [
+      title,
+      `Generated: ${new Date().toISOString()}`,
+      ...csvBody.split(/\r?\n/).slice(0, 40),
+    ].map((l) => l.replace(/[()\\]/g, '\\$&').slice(0, 95));
+
+    const textOps = safeLines
+      .map((line, idx) =>
+        idx === 0
+          ? `BT /F1 12 Tf 40 760 Td (${line}) Tj ET`
+          : `BT /F1 9 Tf 40 ${740 - idx * 14} Td (${line}) Tj ET`,
+      )
+      .join('\n');
+
+    const objects = [
+      '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj',
+      '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj',
+      '3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj',
+      `4 0 obj << /Length ${Buffer.byteLength(textOps, 'utf8')} >> stream\n${textOps}\nendstream endobj`,
+      '5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj',
+    ];
+
+    let pdf = '%PDF-1.4\n';
+    const offsets: number[] = [0];
+    for (const obj of objects) {
+      offsets.push(Buffer.byteLength(pdf, 'utf8'));
+      pdf += `${obj}\n`;
+    }
+    const xrefOffset = Buffer.byteLength(pdf, 'utf8');
+    pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+    for (let i = 1; i <= objects.length; i++) {
+      pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+    }
+    pdf += `trailer << /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
+    return Buffer.from(pdf, 'utf8');
+  }
+
+  private async fetchReportDataByType(
+    reportType: string,
+    filter: ReportFilterDto,
+  ): Promise<any> {
+    switch (reportType.toUpperCase()) {
+      case 'SALES':
+        return this.getSalesReport(filter);
+      case 'ADMIN_SALES':
+        return this.getAdminSalesReport(filter);
+      case 'REVENUE':
+        return this.getRevenueReport(filter);
+      case 'COMMISSION':
+        return this.getCommissionReport(filter);
+      case 'SETTLEMENTS':
+        return this.getSettlementsReport(filter);
+      case 'SELLERS':
+        return this.getSellersReport(filter);
+      case 'PRODUCTS':
+        return this.getProductsReport(filter);
+      case 'INVENTORY':
+        return this.getInventoryReport(filter);
+      case 'VERIFICATIONS':
+        return this.getVerificationsReport(filter);
+      default:
+        return this.getSalesReport(filter);
+    }
+  }
+
   async requestReportExport(
     userId: string,
     dto: RequestReportExportDto,
@@ -782,6 +907,32 @@ export class ReportingService {
     const periodFrom = dto.periodFrom ? new Date(dto.periodFrom) : null;
     const periodTo = dto.periodTo ? new Date(dto.periodTo) : null;
     const format = (dto.reportFormat || 'CSV').toUpperCase();
+    const reportType = dto.reportType.trim().toUpperCase();
+
+    const filter: ReportFilterDto = {
+      ...(dto.periodFrom ? { periodFrom: dto.periodFrom } : {}),
+      ...(dto.periodTo ? { periodTo: dto.periodTo } : {}),
+    };
+
+    let reportPayload: any = { data: {} };
+    try {
+      reportPayload = await this.fetchReportDataByType(reportType, filter);
+    } catch (err) {
+      this.logger.warn(
+        `Report data query fallback for ${reportType}: ${(err as Error).message}`,
+      );
+    }
+    const csvContent = this.buildCsvFromReportData(reportType, reportPayload);
+    const isPdf = format === 'PDF';
+    const fileBuffer = isPdf
+      ? this.buildMinimalPdfBuffer(dto.reportName.trim(), csvContent)
+      : Buffer.from(csvContent, 'utf8');
+    const contentType = isPdf ? 'application/pdf' : 'text/csv; charset=utf-8';
+    const fileKey = `exports/reports/${Date.now()}-${reportType.toLowerCase()}.${format.toLowerCase()}`;
+
+    if (this.storageService) {
+      await this.storageService.uploadRawBuffer(fileKey, fileBuffer, contentType);
+    }
 
     const report = await this.prisma.reportMetadata.create({
       data: {
@@ -792,11 +943,12 @@ export class ReportingService {
         periodFrom,
         periodTo,
         status: 'COMPLETED',
-        fileKey: `exports/reports/${Date.now()}-${dto.reportType.toLowerCase()}.${format.toLowerCase()}`,
+        fileKey,
         filterParams: dto.filterParams || undefined,
         summaryMetrics: {
           generatedAt: new Date().toISOString(),
           requestedBy: userId,
+          byteSize: fileBuffer.length,
         },
       },
     });
@@ -805,6 +957,34 @@ export class ReportingService {
       success: true,
       data: report,
       message: 'Report export generated successfully',
+    };
+  }
+
+  async downloadReportFile(
+    userId: string,
+    userRole: string,
+    reportId: string,
+  ): Promise<{ buffer: Buffer; fileName: string; contentType: string }> {
+    const meta = await this.getReportMetadataById(userId, userRole, reportId);
+    const report = meta.data;
+    if (!report.fileKey) {
+      throw new NotFoundException('Report file not available');
+    }
+    if (!this.storageService) {
+      throw new NotFoundException('Storage service unavailable for report download');
+    }
+
+    const { buffer } = await this.storageService.getFileBuffer(report.fileKey);
+    const ext = (report.reportFormat || 'CSV').toLowerCase();
+    const safeName = (report.reportName || report.reportType || 'report')
+      .replace(/[^a-zA-Z0-9._-]/g, '_');
+    const contentType =
+      ext === 'pdf' ? 'application/pdf' : 'text/csv; charset=utf-8';
+
+    return {
+      buffer,
+      fileName: `${safeName}.${ext}`,
+      contentType,
     };
   }
 

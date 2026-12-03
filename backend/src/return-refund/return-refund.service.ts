@@ -4,10 +4,13 @@ import {
   BadRequestException,
   ForbiddenException,
   Logger,
+  Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { InventoryService } from '../inventory/inventory.service';
+import { NotificationService } from '../notification/notification.service';
+import { RazorpayClient } from '../payment/razorpay.client';
 import {
   CreateReturnRequestDto,
   CustomerShipReturnDto,
@@ -41,13 +44,36 @@ export class ReturnRefundService {
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
     private readonly inventoryService: InventoryService,
+    @Optional() private readonly notificationService?: NotificationService,
   ) {}
+
+  private async resolveCustomerUserId(customerId: string): Promise<string | null> {
+    try {
+      const cust = await (this.prisma as any).customerProfile?.findUnique?.({
+        where: { id: customerId },
+      });
+      return cust?.userId ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async resolveSellerUserId(sellerId: string): Promise<string | null> {
+    try {
+      const seller = await (this.prisma as any).sellerProfile?.findUnique?.({
+        where: { id: sellerId },
+      });
+      return seller?.userId ?? null;
+    } catch {
+      return null;
+    }
+  }
 
   // ================= 1. CUSTOMER RETURN WORKFLOW =================
 
   async createReturnRequest(
     userId: string,
-    orderId: string,
+    orderId: string | undefined,
     orderItemId: string,
     dto: CreateReturnRequestDto,
   ): Promise<any> {
@@ -67,7 +93,7 @@ export class ReturnRefundService {
       },
     });
 
-    if (!orderItem || orderItem.orderId !== orderId) {
+    if (!orderItem || (orderId && orderItem.orderId !== orderId)) {
       throw new NotFoundException('Order item not found for this order');
     }
 
@@ -161,6 +187,19 @@ export class ReturnRefundService {
         reason: dto.reason,
       },
     });
+
+    try {
+      const sellerUserId = await this.resolveSellerUserId(returnRequest.sellerId);
+      await this.notificationService?.notifyReturnLifecycle(
+        userId,
+        sellerUserId,
+        returnRequest.id,
+        'REQUESTED',
+        dto.reason,
+      );
+    } catch (err) {
+      this.logger.warn(`Failed to send return requested notification: ${(err as Error).message}`);
+    }
 
     return {
       success: true,
@@ -677,6 +716,24 @@ export class ReturnRefundService {
       },
     });
 
+    try {
+      const [customerUserId, sellerUserId] = await Promise.all([
+        this.resolveCustomerUserId(returnRequest.customerId),
+        this.resolveSellerUserId(returnRequest.sellerId),
+      ]);
+      if (customerUserId) {
+        await this.notificationService?.notifyReturnLifecycle(
+          customerUserId,
+          sellerUserId,
+          returnId,
+          'APPROVED',
+          dto.adminRemarks,
+        );
+      }
+    } catch (err) {
+      this.logger.warn(`Failed to send return approved notification: ${(err as Error).message}`);
+    }
+
     return {
       success: true,
       data: updated,
@@ -724,6 +781,24 @@ export class ReturnRefundService {
         rejectionReason: dto.rejectionReason,
       },
     });
+
+    try {
+      const [customerUserId, sellerUserId] = await Promise.all([
+        this.resolveCustomerUserId(returnRequest.customerId),
+        this.resolveSellerUserId(returnRequest.sellerId),
+      ]);
+      if (customerUserId) {
+        await this.notificationService?.notifyReturnLifecycle(
+          customerUserId,
+          sellerUserId,
+          returnId,
+          'REJECTED',
+          dto.rejectionReason,
+        );
+      }
+    } catch (err) {
+      this.logger.warn(`Failed to send return rejected notification: ${(err as Error).message}`);
+    }
 
     return {
       success: true,
@@ -945,7 +1020,57 @@ export class ReturnRefundService {
     }
 
     const totalRefundAmount = Number((itemRefundAmount + originalShippingRefund).toFixed(2));
-    const providerRefundId = dto.providerRefundId?.trim() || `REF-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
+    const originalTx = (order.paymentTransactions || []).find(
+      (t) =>
+        t.status === PaymentTransactionStatus.SUCCEEDED &&
+        t.transactionType === PaymentTransactionType.PAYMENT,
+    );
+
+    let providerRefundId = dto.providerRefundId?.trim() || '';
+    let refundRawResponse: any = undefined;
+    if (!providerRefundId) {
+      const rzpRefund = await RazorpayClient.createRefund({
+        paymentId: originalTx?.providerTransactionId,
+        amountInRupees: totalRefundAmount,
+        idempotencyKey: `return-${returnRequest.id}`,
+        notes: { returnRequestId: returnRequest.id, orderId: order.id },
+      });
+      if (rzpRefund.status === 'FAILED' || !rzpRefund.id) {
+        const existingRefund = await this.prisma.refund.findUnique({
+          where: { returnRequestId: returnRequest.id },
+        });
+        if (!existingRefund) {
+          await this.prisma.refund.create({
+            data: {
+              orderId: returnRequest.orderId,
+              orderItemId: returnRequest.orderItemId,
+              returnRequestId: returnRequest.id,
+              customerId: returnRequest.customerId,
+              paymentTransactionId: originalTx ? originalTx.id : null,
+              refundAmount: new Decimal(totalRefundAmount),
+              currency: order.currency || 'INR',
+              refundReason: `Return accepted: ${returnRequest.reason}`,
+              status: RefundStatus.FAILED,
+              processedById: adminUserId,
+              rawResponse: rzpRefund.raw || { error: rzpRefund.error },
+            },
+          });
+        } else {
+          await this.prisma.refund.update({
+            where: { id: existingRefund.id },
+            data: {
+              status: RefundStatus.FAILED,
+              rawResponse: rzpRefund.raw || { error: rzpRefund.error },
+            },
+          });
+        }
+        throw new BadRequestException(
+          `Gateway refund failed: ${rzpRefund.error || 'Unknown error'}`,
+        );
+      }
+      providerRefundId = rzpRefund.id;
+      refundRawResponse = rzpRefund.raw;
+    }
 
     const returnShippingFee = dto.returnShippingFee ?? (isSellerFault ? 79.0 : 0);
 
@@ -954,12 +1079,6 @@ export class ReturnRefundService {
       let refund = await tx.refund.findUnique({
         where: { returnRequestId: returnRequest.id },
       });
-
-      const originalTx = order.paymentTransactions.find(
-        (t) =>
-          t.status === PaymentTransactionStatus.SUCCEEDED &&
-          t.transactionType === PaymentTransactionType.PAYMENT,
-      );
 
       if (!refund) {
         refund = await tx.refund.create({
@@ -976,6 +1095,7 @@ export class ReturnRefundService {
             providerRefundId,
             processedById: adminUserId,
             processedAt: new Date(),
+            rawResponse: refundRawResponse,
           },
         });
       } else {
@@ -987,6 +1107,7 @@ export class ReturnRefundService {
             providerRefundId,
             processedById: adminUserId,
             processedAt: new Date(),
+            rawResponse: refundRawResponse,
           },
         });
       }
@@ -1066,6 +1187,19 @@ export class ReturnRefundService {
         returnShippingFee: isSellerFault ? returnShippingFee : 0,
       },
     });
+
+    try {
+      const customerUserId = await this.resolveCustomerUserId(returnRequest.customerId);
+      if (customerUserId) {
+        await this.notificationService?.notifyRefundCompleted(
+          customerUserId,
+          totalRefundAmount,
+          providerRefundId,
+        );
+      }
+    } catch (err) {
+      this.logger.warn(`Failed to send return refund notification: ${(err as Error).message}`);
+    }
 
     return {
       success: true,
@@ -1220,7 +1354,37 @@ export class ReturnRefundService {
       throw new BadRequestException('Refund has already been processed successfully');
     }
 
-    const providerRefundId = dto.providerRefundId?.trim() || `REF-${Date.now()}`;
+    let providerRefundId = dto.providerRefundId?.trim() || '';
+    let rzpRaw: any = dto.rawResponse || null;
+    if (!providerRefundId) {
+      const originalTx = await (this.prisma as any).paymentTransaction?.findFirst?.({
+        where: {
+          orderId: refund.orderId,
+          transactionType: PaymentTransactionType.PAYMENT,
+          status: PaymentTransactionStatus.SUCCEEDED,
+        },
+      });
+      const rzpRefund = await RazorpayClient.createRefund({
+        paymentId: originalTx?.providerTransactionId,
+        amountInRupees: Number(refund.refundAmount),
+        idempotencyKey: `refund-${refund.id}`,
+        notes: { refundId: refund.id, orderId: refund.orderId },
+      });
+      if (rzpRefund.status === 'FAILED' || !rzpRefund.id) {
+        await this.prisma.refund.update({
+          where: { id: refundId },
+          data: {
+            status: RefundStatus.FAILED,
+            rawResponse: rzpRefund.raw || { error: rzpRefund.error },
+          },
+        });
+        throw new BadRequestException(
+          `Gateway refund failed: ${rzpRefund.error || 'Unknown error'}`,
+        );
+      }
+      providerRefundId = rzpRefund.id;
+      rzpRaw = rzpRefund.raw || rzpRaw;
+    }
 
     const result = await this.prisma.$transaction(async (tx) => {
       const updatedRefund = await tx.refund.update({
@@ -1230,7 +1394,7 @@ export class ReturnRefundService {
           providerRefundId,
           processedAt: new Date(),
           processedById: adminUserId,
-          rawResponse: dto.rawResponse || null,
+          rawResponse: rzpRaw,
         },
       });
 
@@ -1289,6 +1453,19 @@ export class ReturnRefundService {
         providerRefundId,
       },
     });
+
+    try {
+      const customerUserId = await this.resolveCustomerUserId(refund.customerId);
+      if (customerUserId) {
+        await this.notificationService?.notifyRefundCompleted(
+          customerUserId,
+          Number(refund.refundAmount),
+          providerRefundId,
+        );
+      }
+    } catch (err) {
+      this.logger.warn(`Failed to send refund notification: ${(err as Error).message}`);
+    }
 
     return {
       success: true,

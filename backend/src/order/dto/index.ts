@@ -3,6 +3,7 @@ import {
   IsEnum,
   IsInt,
   IsNotEmpty,
+  IsNumber,
   IsOptional,
   IsString,
   Min,
@@ -109,6 +110,7 @@ export class DisputeQueryDto {
   limit?: number = 20;
 }
 
+
 export class OrderQueryDto {
   @IsEnum(OrderStatus)
   @IsOptional()
@@ -138,3 +140,40 @@ export class OrderQueryDto {
   @IsOptional()
   endDate?: string;
 }
+
+export class SellerOrderQueryDto {
+  @IsEnum(OrderItemStatus)
+  @IsOptional()
+  status?: OrderItemStatus;
+
+  @IsInt()
+  @Min(1)
+  @IsOptional()
+  @Type(() => Number)
+  page?: number = 1;
+
+  @IsInt()
+  @Min(1)
+  @IsOptional()
+  @Type(() => Number)
+  limit?: number = 20;
+}
+
+export class UpdateShippingSettingsDto {
+  @IsNumber()
+  @Min(0)
+  @IsOptional()
+  @Type(() => Number)
+  flatShippingFeePerSeller?: number;
+
+  @IsNumber()
+  @Min(0)
+  @IsOptional()
+  @Type(() => Number)
+  freeShippingThresholdPerSeller?: number;
+
+  @IsString()
+  @IsOptional()
+  currency?: string;
+}
+

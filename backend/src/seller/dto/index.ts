@@ -2,11 +2,13 @@ import {
   IsBoolean,
   IsEmail,
   IsEnum,
+  IsIn,
   IsInt,
   IsNotEmpty,
   IsObject,
   IsOptional,
   IsString,
+  Matches,
   Min,
 } from 'class-validator';
 import { Type } from 'class-transformer';
@@ -62,6 +64,13 @@ export class UpdateSellerProfileDto {
   @IsString()
   @IsOptional()
   contactMobile?: string;
+
+  @IsString()
+  @IsOptional()
+  @Matches(/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/, {
+    message: 'Invalid Indian GSTIN format',
+  })
+  gstin?: string;
 
   @IsObject()
   @IsOptional()
@@ -203,11 +212,11 @@ export class SellerQueryDto {
   @IsOptional()
   search?: string;
 
-  @IsString()
+  @IsIn(['createdAt', 'updatedAt', 'displayName', 'status', 'sellerType'])
   @IsOptional()
   sort?: string = 'createdAt';
 
-  @IsString()
+  @IsIn(['asc', 'desc'])
   @IsOptional()
   order?: 'asc' | 'desc' = 'desc';
 }

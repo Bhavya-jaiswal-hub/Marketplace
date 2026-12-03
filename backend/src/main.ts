@@ -11,6 +11,7 @@ async function bootstrap(): Promise<void> {
     new FastifyAdapter({
       logger: process.env.NODE_ENV !== 'production',
     }),
+    { rawBody: true },
   );
 
   // Security Headers via Fastify hook

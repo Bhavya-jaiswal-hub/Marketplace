@@ -71,6 +71,30 @@ export class AuthService {
     return { status: updated.accountStatus };
   }
 
+  async resendVerification(rawEmail: string): Promise<{ success: true; message: string }> {
+    const email = rawEmail.toLowerCase().trim();
+    const user = await this.prisma.user.findUnique({ where: { email } });
+    if (user && !user.emailVerified && user.accountStatus !== AccountStatus.BLOCKED) {
+      const verificationToken = randomBytes(32).toString('hex');
+      await this.prisma.user.update({
+        where: { id: user.id },
+        data: {
+          emailVerificationHash: hashToken(verificationToken),
+          emailVerificationExpiresAt: daysFromNow(1),
+        },
+      });
+      try {
+        await this.emailService.sendVerificationEmail(user.email, verificationToken, user.fullName);
+      } catch {
+        // Privacy-preserving: do not expose delivery errors or account existence
+      }
+    }
+    return {
+      success: true,
+      message: 'If an unverified account exists for this email, verification instructions have been sent.',
+    };
+  }
+
   async login(dto: LoginDto): Promise<Record<string, unknown>> {
     const user = await this.prisma.user.findUnique({ where: { email: dto.email.toLowerCase().trim() }, include: { role: true } });
     if (!user || !(await bcrypt.compare(dto.password, user.passwordHash))) throw new UnauthorizedException('Invalid credentials');

@@ -2,7 +2,9 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import {
   AdjustmentStatus,
@@ -21,6 +23,8 @@ import { PrismaService } from '../prisma.service';
 import { CustomerService } from '../customer/customer.service';
 import { InventoryService } from '../inventory/inventory.service';
 import { AuditService } from '../audit/audit.service';
+import { NotificationService } from '../notification/notification.service';
+import { RazorpayClient } from '../payment/razorpay.client';
 import {
   ArbitrateDisputeDto,
   CancelOrderDto,
@@ -30,6 +34,7 @@ import {
   ReportNotReceivedDto,
   SubmitDisputeProofDto,
   UpdateFulfillmentStatusDto,
+  UpdateShippingSettingsDto,
 } from './dto';
 
 export function calculateSlaDueAt(startDate: Date = new Date()): Date {
@@ -48,12 +53,159 @@ export function calculateSlaDueAt(startDate: Date = new Date()): Date {
 
 @Injectable()
 export class OrderService {
+  private readonly logger = new Logger(OrderService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly customerService: CustomerService,
     private readonly inventoryService: InventoryService,
     private readonly audit: AuditService,
+    @Optional() private readonly notificationService?: NotificationService,
   ) {}
+
+  private async resolveCustomerUserId(customerId: string): Promise<string | null> {
+    try {
+      const cust = await (this.prisma as any).customerProfile?.findUnique?.({
+        where: { id: customerId },
+      });
+      return cust?.userId ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async resolveSellerUserId(sellerId: string): Promise<string | null> {
+    try {
+      const seller = await (this.prisma as any).sellerProfile?.findUnique?.({
+        where: { id: sellerId },
+      });
+      return seller?.userId ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async resolveAdminUserId(): Promise<string | null> {
+    try {
+      const admin = await (this.prisma as any).user?.findFirst?.({
+        where: { accountType: 'SUPER_ADMIN' },
+      });
+      return admin?.id ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  async getShippingConfig(): Promise<{
+    flatFee: number;
+    freeThreshold: number;
+    currency: string;
+    row?: any;
+  }> {
+    const fallback = { flatFee: 79, freeThreshold: 999, currency: 'INR' };
+    try {
+      const settings = await (
+        this.prisma as any
+      ).platformSettings?.findUnique?.({
+        where: { key: 'SHIPPING' },
+      });
+      if (!settings) return fallback;
+      return {
+        flatFee: Number(settings.flatShippingFeePerSeller ?? 79),
+        freeThreshold: Number(settings.freeShippingThresholdPerSeller ?? 999),
+        currency: settings.currency || 'INR',
+        row: settings,
+      };
+    } catch {
+      return fallback;
+    }
+  }
+
+  async getShippingSettings() {
+    const cfg = await this.getShippingConfig();
+    return {
+      success: true,
+      data: {
+        key: 'SHIPPING',
+        flatShippingFeePerSeller: cfg.flatFee,
+        freeShippingThresholdPerSeller: cfg.freeThreshold,
+        currency: cfg.currency,
+        updatedById: cfg.row?.updatedById ?? null,
+        updatedAt: cfg.row?.updatedAt ?? null,
+      },
+    };
+  }
+
+  async updateShippingSettings(
+    adminUserId: string,
+    dto: UpdateShippingSettingsDto,
+  ) {
+    const current = await this.getShippingConfig();
+    const flatShippingFeePerSeller =
+      dto.flatShippingFeePerSeller !== undefined
+        ? Number(dto.flatShippingFeePerSeller)
+        : current.flatFee;
+    const freeShippingThresholdPerSeller =
+      dto.freeShippingThresholdPerSeller !== undefined
+        ? Number(dto.freeShippingThresholdPerSeller)
+        : current.freeThreshold;
+    const currency = dto.currency ?? current.currency;
+
+    if (flatShippingFeePerSeller < 0 || freeShippingThresholdPerSeller < 0) {
+      throw new BadRequestException('Shipping amounts must be non-negative');
+    }
+
+    const updated = await (this.prisma as any).platformSettings.upsert({
+      where: { key: 'SHIPPING' },
+      update: {
+        flatShippingFeePerSeller,
+        freeShippingThresholdPerSeller,
+        currency,
+        updatedById: adminUserId,
+      },
+      create: {
+        key: 'SHIPPING',
+        flatShippingFeePerSeller,
+        freeShippingThresholdPerSeller,
+        currency,
+        updatedById: adminUserId,
+      },
+    });
+
+    await this.audit.logAction({
+      userId: adminUserId,
+      action: 'SHIPPING_SETTINGS_UPDATED',
+      resourceType: 'PlatformSettings',
+      resourceId: updated.id,
+      previousValue: {
+        flatShippingFeePerSeller: current.flatFee,
+        freeShippingThresholdPerSeller: current.freeThreshold,
+        currency: current.currency,
+      },
+      newValue: {
+        flatShippingFeePerSeller: Number(updated.flatShippingFeePerSeller),
+        freeShippingThresholdPerSeller: Number(
+          updated.freeShippingThresholdPerSeller,
+        ),
+        currency: updated.currency,
+      },
+    });
+
+    return {
+      success: true,
+      data: {
+        id: updated.id,
+        key: updated.key,
+        flatShippingFeePerSeller: Number(updated.flatShippingFeePerSeller),
+        freeShippingThresholdPerSeller: Number(
+          updated.freeShippingThresholdPerSeller,
+        ),
+        currency: updated.currency,
+        updatedById: updated.updatedById,
+        updatedAt: updated.updatedAt,
+      },
+    };
+  }
 
   async initiateCheckout(userId: string, dto: InitiateCheckoutDto) {
     const profileRes = await this.customerService.getOrCreateProfile(userId);
@@ -85,6 +237,15 @@ export class OrderService {
           include: {
             product: {
               include: {
+                seller: {
+                  include: {
+                    user: {
+                      include: {
+                        role: true,
+                      },
+                    },
+                  },
+                },
                 category: {
                   include: {
                     commissions: {
@@ -159,7 +320,6 @@ export class OrderService {
 
     const orderNumber = `ORD-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
     const paymentReference = `PAY-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
-    const providerOrderReference = `order_${Date.now()}_${Math.floor(1000 + Math.random() * 9000)}`;
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 minutes expiration
 
     // Atomically reserve inventory for all items in batch using variantId
@@ -179,8 +339,9 @@ export class OrderService {
       sellerItemsMap.get(sId)!.push(item);
     }
 
-    const FLAT_FEE_PER_SELLER = 79.0;
-    const FREE_SHIPPING_THRESHOLD = 999.0;
+    const shippingConfig = await this.getShippingConfig();
+    const FLAT_FEE_PER_SELLER = shippingConfig.flatFee;
+    const FREE_SHIPPING_THRESHOLD = shippingConfig.freeThreshold;
 
     let totalShippingAmount = 0;
     const sellerShippingMap = new Map<string, number>();
@@ -221,8 +382,13 @@ export class OrderService {
       const shippingFeeShare =
         sellerSubtotal > 0 ? Number(((subtotal / sellerSubtotal) * sellerFee).toFixed(2)) : 0;
 
-      const commissionRate =
-        product.category?.commissions?.[0]?.commissionRate !== undefined
+      const sellerRole =
+        product.seller?.user?.role?.name || product.seller?.user?.accountType;
+      const isAdminSeller =
+        sellerRole === 'SUPER_ADMIN' || sellerRole === 'ADMIN';
+      const commissionRate = isAdminSeller
+        ? 0.0
+        : product.category?.commissions?.[0]?.commissionRate !== undefined
           ? Number(product.category.commissions[0].commissionRate)
           : 0.0;
       const commissionAmount = Number(((subtotal * commissionRate) / 100).toFixed(2));
@@ -265,6 +431,30 @@ export class OrderService {
     };
 
     const totalAmount = Number((orderSubtotal + totalShippingAmount).toFixed(2));
+
+    let providerOrderReference: string;
+    try {
+      const rzpOrder = await RazorpayClient.createOrder({
+        amountInRupees: totalAmount,
+        currency: 'INR',
+        receipt: orderNumber,
+        notes: { paymentReference, orderNumber },
+      });
+      providerOrderReference = rzpOrder.id;
+    } catch (err) {
+      await this.inventoryService
+        .releaseReservation({
+          reservationId: orderNumber,
+          items: cart.items.map((item) => ({
+            variantId: item.variantId,
+            quantity: item.quantity,
+          })),
+        })
+        .catch(() => undefined);
+      throw new BadRequestException(
+        `Unable to initiate payment gateway order: ${(err as Error).message}`,
+      );
+    }
 
     // Create Order and items
     const order = await this.prisma.order.create({
@@ -567,16 +757,40 @@ export class OrderService {
       totalRefundAmount += itemsPriceRefund + shippingRefund;
     }
 
+    let cancelRefundProviderId: string | null = null;
+    let cancelRefundSucceeded = false;
+
     if (order.paymentStatus === PaymentStatus.PAID && totalRefundAmount > 0) {
+      const paymentTx = await (this.prisma as any).paymentTransaction?.findFirst?.({
+        where: {
+          orderId: order.id,
+          transactionType: 'PAYMENT',
+          status: 'SUCCEEDED',
+        },
+      });
+
+      const refundRes = await RazorpayClient.createRefund({
+        paymentId: paymentTx?.providerTransactionId,
+        amountInRupees: totalRefundAmount,
+        idempotencyKey: `cancel-${order.id}-${itemsToCancel.map((i: any) => i.id).join('-')}`,
+        notes: { orderNumber: order.orderNumber, reason: dto.reason },
+      });
+
+      cancelRefundProviderId = refundRes.id;
+      cancelRefundSucceeded = refundRes.status === 'SUCCEEDED';
+
       await this.prisma.refund.create({
         data: {
           orderId: order.id,
           customerId: customer.id,
+          paymentTransactionId: paymentTx?.id || null,
           refundAmount: totalRefundAmount,
           currency: order.currency,
           refundReason: `Cancellation: ${dto.reason}`,
-          status: RefundStatus.SUCCEEDED,
-          processedAt: new Date(),
+          status: cancelRefundSucceeded ? RefundStatus.SUCCEEDED : RefundStatus.FAILED,
+          providerRefundId: cancelRefundProviderId,
+          processedAt: cancelRefundSucceeded ? new Date() : null,
+          rawResponse: refundRes.raw || (refundRes.error ? { error: refundRes.error } : undefined),
         },
       });
     }
@@ -599,6 +813,30 @@ export class OrderService {
         totalRefundAmount,
       },
     });
+
+    try {
+      const firstSellerId = itemsToCancel[0]?.sellerId;
+      const sellerUserId = firstSellerId
+        ? await this.resolveSellerUserId(firstSellerId)
+        : null;
+      await this.notificationService?.notifyOrderCancelled(
+        userId,
+        sellerUserId,
+        order.orderNumber,
+        dto.reason,
+      );
+      if (order.paymentStatus === PaymentStatus.PAID && totalRefundAmount > 0 && cancelRefundSucceeded) {
+        await this.notificationService?.notifyRefundCompleted(
+          userId,
+          totalRefundAmount,
+          cancelRefundProviderId || `CANCEL-${order.orderNumber}`,
+        );
+      }
+    } catch (err) {
+      this.logger.warn(
+        `Failed to send order cancellation notification: ${(err as Error).message}`,
+      );
+    }
 
     return this.getCustomerOrder(userId, orderId);
   }
@@ -804,6 +1042,37 @@ export class OrderService {
         trackingNumber: dto.trackingNumber,
       },
     });
+
+    try {
+      const customerUserId = await this.resolveCustomerUserId(item.order.customerId);
+      if (customerUserId) {
+        if (dto.status === OrderItemStatus.SHIPPED) {
+          await this.notificationService?.notifyOrderShipped(
+            customerUserId,
+            item.order.orderNumber,
+            carrier || 'Courier',
+            dto.trackingNumber || '',
+          );
+        } else if (dto.status === OrderItemStatus.DELIVERED) {
+          await this.notificationService?.notifyOrderDelivered(
+            customerUserId,
+            item.order.orderNumber,
+            item.productNameSnapshot || item.productName || 'Item',
+          );
+        } else if (dto.status === OrderItemStatus.CANCELLED) {
+          await this.notificationService?.notifyOrderCancelled(
+            customerUserId,
+            userId,
+            item.order.orderNumber,
+            'Seller cancelled prior to shipment',
+          );
+        }
+      }
+    } catch (err) {
+      this.logger.warn(
+        `Failed to send order fulfillment notification: ${(err as Error).message}`,
+      );
+    }
 
     return {
       success: true,
@@ -1012,6 +1281,24 @@ export class OrderService {
       },
     });
 
+    try {
+      const [adminUserId, sellerUserId] = await Promise.all([
+        this.resolveAdminUserId(),
+        this.resolveSellerUserId(item.sellerId),
+      ]);
+      await this.notificationService?.notifyDisputeRaised(
+        adminUserId,
+        sellerUserId || '',
+        order.orderNumber,
+        orderItemId,
+        dto.reason,
+      );
+    } catch (err) {
+      this.logger.warn(
+        `Failed to send dispute raised notification: ${(err as Error).message}`,
+      );
+    }
+
     return {
       success: true,
       data: updated,
@@ -1143,17 +1430,42 @@ export class OrderService {
       });
 
       // 2. Create Refund record if order was paid
+      let disputeRefundProviderId: string | null = null;
+      let disputeRefundSucceeded = false;
+
       if (item.order.paymentStatus === PaymentStatus.PAID) {
+        const paymentTx = await (this.prisma as any).paymentTransaction?.findFirst?.({
+          where: {
+            orderId: item.orderId,
+            transactionType: 'PAYMENT',
+            status: 'SUCCEEDED',
+          },
+        });
+
+        const refundRes = await RazorpayClient.createRefund({
+          paymentId: paymentTx?.providerTransactionId,
+          amountInRupees: refundAmount,
+          idempotencyKey: `dispute-${item.id}`,
+          notes: { orderNumber: item.order.orderNumber, orderItemId: item.id },
+        });
+
+        disputeRefundProviderId = refundRes.id;
+        disputeRefundSucceeded = refundRes.status === 'SUCCEEDED';
+
         await this.prisma.refund.create({
           data: {
             orderId: item.orderId,
             orderItemId: item.id,
             customerId: item.order.customerId,
+            paymentTransactionId: paymentTx?.id || null,
             refundAmount,
             currency: item.order.currency,
             refundReason: `Dispute upheld: ${dto.adminNotes}`,
-            status: RefundStatus.SUCCEEDED,
-            processedAt: now,
+            status: disputeRefundSucceeded ? RefundStatus.SUCCEEDED : RefundStatus.FAILED,
+            providerRefundId: disputeRefundProviderId,
+            processedById: adminUserId,
+            processedAt: disputeRefundSucceeded ? now : null,
+            rawResponse: refundRes.raw || (refundRes.error ? { error: refundRes.error } : undefined),
           },
         });
       }
@@ -1202,6 +1514,33 @@ export class OrderService {
           adminNotes: dto.adminNotes,
         },
       });
+
+      try {
+        const customerUserId = await this.resolveCustomerUserId(item.order.customerId);
+        const sellerUserId =
+          (item as any).seller?.userId ||
+          (await this.resolveSellerUserId(item.sellerId));
+        if (customerUserId) {
+          await this.notificationService?.notifyDisputeResolved(
+            customerUserId,
+            sellerUserId || '',
+            item.order.orderNumber,
+            'Customer Refund Upheld',
+            dto.adminNotes,
+          );
+          if (item.order.paymentStatus === PaymentStatus.PAID && disputeRefundSucceeded) {
+            await this.notificationService?.notifyRefundCompleted(
+              customerUserId,
+              refundAmount,
+              disputeRefundProviderId || `DISPUTE-${item.order.orderNumber}`,
+            );
+          }
+        }
+      } catch (err) {
+        this.logger.warn(
+          `Failed to send dispute resolution notification: ${(err as Error).message}`,
+        );
+      }
 
       return {
         success: true,
@@ -1253,6 +1592,26 @@ export class OrderService {
           adminNotes: dto.adminNotes,
         },
       });
+
+      try {
+        const customerUserId = await this.resolveCustomerUserId(item.order.customerId);
+        const sellerUserId =
+          (item as any).seller?.userId ||
+          (await this.resolveSellerUserId(item.sellerId));
+        if (customerUserId) {
+          await this.notificationService?.notifyDisputeResolved(
+            customerUserId,
+            sellerUserId || '',
+            item.order.orderNumber,
+            'Dispute Rejected',
+            dto.adminNotes,
+          );
+        }
+      } catch (err) {
+        this.logger.warn(
+          `Failed to send dispute rejection notification: ${(err as Error).message}`,
+        );
+      }
 
       return {
         success: true,

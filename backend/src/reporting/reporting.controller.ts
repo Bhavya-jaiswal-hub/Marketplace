@@ -7,6 +7,7 @@ import {
   Query,
   UseGuards,
   Req,
+  Res,
 } from '@nestjs/common';
 import { ReportingService } from './reporting.service';
 import {
@@ -112,6 +113,24 @@ export class ReportingController {
       req.user.roleName,
       reportId,
     );
+  }
+
+  @Get('reports/:reportId/download')
+  @Roles('CUSTOMER', 'SELLER', 'SUPER_ADMIN')
+  async downloadReport(
+    @Req() req: any,
+    @Param('reportId') reportId: string,
+    @Res() reply: any,
+  ) {
+    const file = await this.reportingService.downloadReportFile(
+      req.user.sub,
+      req.user.role || req.user.roleName,
+      reportId,
+    );
+    return reply
+      .header('Content-Type', file.contentType)
+      .header('Content-Disposition', `attachment; filename="${file.fileName}"`)
+      .send(file.buffer);
   }
 
   // ================= SELLER ANALYTICS =================

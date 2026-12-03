@@ -47,10 +47,15 @@ export class PaymentController {
   @Post('webhooks/razorpay')
   @HttpCode(HttpStatus.OK)
   async handleWebhook(
+    @Req() req: any,
     @Body() payload: any,
     @Headers('x-razorpay-signature') signature: string,
   ) {
-    return this.paymentService.handleRazorpayWebhook(payload, signature);
+    return this.paymentService.handleRazorpayWebhook(
+      payload,
+      signature,
+      req?.rawBody,
+    );
   }
 
   @Post('admin/:paymentReference/reconcile')

@@ -35,7 +35,7 @@ The primary objectives of this architecture are to:
 - Provide a clear blueprint for the overall system design.
 - Define the responsibilities and boundaries of each business module.
 - Establish how modules communicate with each other.
-- Guide database, API, and frontend design.
+- Guide database, API, and frontend design.,lklpl10101
 - Ensure consistency throughout the implementation.
 - Reduce coupling between different parts of the system.
 - Support future business features without requiring major architectural changes.

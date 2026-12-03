@@ -20,6 +20,32 @@ export class CartService {
     private readonly customerService: CustomerService,
   ) {}
 
+  private async getShippingConfig(): Promise<{
+    flatFee: number;
+    freeThreshold: number;
+  }> {
+    const fallback = {
+      flatFee: PLATFORM_SHIPPING_CONFIG.FLAT_FEE_PER_SELLER,
+      freeThreshold: PLATFORM_SHIPPING_CONFIG.FREE_SHIPPING_THRESHOLD,
+    };
+    try {
+      const settings = await (
+        this.prisma as any
+      ).platformSettings?.findUnique?.({
+        where: { key: 'SHIPPING' },
+      });
+      if (!settings) return fallback;
+      return {
+        flatFee: Number(settings.flatShippingFeePerSeller ?? fallback.flatFee),
+        freeThreshold: Number(
+          settings.freeShippingThresholdPerSeller ?? fallback.freeThreshold,
+        ),
+      };
+    } catch {
+      return fallback;
+    }
+  }
+
   async getOrCreateActiveCart(userId: string) {
     const profileRes = await this.customerService.getOrCreateProfile(userId);
     const customerId = profileRes.data.id;
@@ -138,13 +164,15 @@ export class CartService {
       group.subtotal += item.subtotal;
     }
 
+    const shippingConfig = await this.getShippingConfig();
+
     let totalShippingAmount = 0;
     const sellerGroups = Array.from(sellerMap.values()).map((group) => {
-      const freeShippingEligible = group.subtotal >= PLATFORM_SHIPPING_CONFIG.FREE_SHIPPING_THRESHOLD;
-      const shippingFee = freeShippingEligible ? 0 : PLATFORM_SHIPPING_CONFIG.FLAT_FEE_PER_SELLER;
+      const freeShippingEligible = group.subtotal >= shippingConfig.freeThreshold;
+      const shippingFee = freeShippingEligible ? 0 : shippingConfig.flatFee;
       const amountNeeded = Math.max(
         0,
-        Number((PLATFORM_SHIPPING_CONFIG.FREE_SHIPPING_THRESHOLD - group.subtotal).toFixed(2)),
+        Number((shippingConfig.freeThreshold - group.subtotal).toFixed(2)),
       );
       totalShippingAmount += shippingFee;
 
@@ -155,7 +183,7 @@ export class CartService {
         itemCount: group.items.length,
         items: group.items,
         shippingFee,
-        freeShippingThreshold: PLATFORM_SHIPPING_CONFIG.FREE_SHIPPING_THRESHOLD,
+        freeShippingThreshold: shippingConfig.freeThreshold,
         freeShippingEligible,
         amountNeededForFreeShipping: amountNeeded,
         freeShippingNudge: freeShippingEligible

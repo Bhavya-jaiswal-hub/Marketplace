@@ -48,6 +48,16 @@ export class CategoryController {
     return this.categoryService.getCategoryById(categoryId);
   }
 
+  @Get('size-sets')
+  async listPublicSizeSets(): Promise<any> {
+    return this.categoryService.listSizeSets({ includeInactive: false });
+  }
+
+  @Get('categories/:categoryId/size-set')
+  async getCategorySizeSet(@Param('categoryId') categoryId: string): Promise<any> {
+    return this.categoryService.getCategorySizeSet(categoryId);
+  }
+
   // ================= SELLER CATEGORY WORKFLOWS =================
 
   @Get('sellers/me/categories/available')

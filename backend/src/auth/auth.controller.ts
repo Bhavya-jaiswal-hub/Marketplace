@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Post, Req, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { AuthGuard, AuthenticatedRequest } from './auth.guard';
 import { AuthService } from './auth.service';
@@ -19,6 +19,13 @@ export class AuthController {
   @Post('verify-email')
   verifyEmail(@Body() dto: TokenDto) {
     return this.auth.verifyEmail(dto.token);
+  }
+
+  @Throttle({ auth: { limit: 3, ttl: 900000 } })
+  @Post('resend-verification')
+  @HttpCode(HttpStatus.OK)
+  resendVerification(@Body() dto: EmailDto) {
+    return this.auth.resendVerification(dto.email);
   }
 
   @Throttle({ auth: { limit: 5, ttl: 900000 } })
@@ -74,7 +81,7 @@ export class AuthController {
   }
 
   @UseGuards(AuthGuard, RolesGuard)
-  @Roles('ADMIN')
+  @Roles('SUPER_ADMIN', 'ADMIN')
   @Get('admin/check')
   adminCheck(@Req() request: AuthenticatedRequest) {
     return { status: 'ok', message: 'Authorized admin access', user: request.user };

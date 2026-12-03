@@ -3,11 +3,14 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { StorageService } from '../storage/storage.service';
+import { NotificationService } from '../notification/notification.service';
 import {
   ApproveSellerDto,
   CreateSellerAddressDto,
@@ -29,10 +32,13 @@ import {
 
 @Injectable()
 export class SellerService {
+  private readonly logger = new Logger(SellerService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
     private readonly storageService: StorageService,
+    @Optional() private readonly notificationService?: NotificationService,
   ) {}
 
   async createSellerProfile(userId: string, dto: CreateSellerProfileDto): Promise<any> {
@@ -165,8 +171,8 @@ export class SellerService {
       throw new NotFoundException('Seller profile not found');
     }
 
-    if (profile.status === SellerStatus.BLOCKED) {
-      throw new ForbiddenException('Blocked seller accounts cannot modify profile');
+    if (profile.status === SellerStatus.BLOCKED || profile.status === SellerStatus.SUSPENDED) {
+      throw new ForbiddenException(`${profile.status} seller accounts cannot modify profile`);
     }
 
     const previousValue = {
@@ -174,6 +180,7 @@ export class SellerService {
       businessName: profile.businessName,
       contactEmail: profile.contactEmail,
       contactMobile: profile.contactMobile,
+      gstin: profile.gstin,
       payoutDetails: profile.payoutDetails,
     };
 
@@ -186,6 +193,7 @@ export class SellerService {
           dto.businessDescription !== undefined ? dto.businessDescription?.trim() : profile.businessDescription,
         contactEmail: dto.contactEmail?.trim().toLowerCase() ?? profile.contactEmail,
         contactMobile: dto.contactMobile !== undefined ? dto.contactMobile?.trim() : profile.contactMobile,
+        gstin: dto.gstin !== undefined ? (dto.gstin ? dto.gstin.trim().toUpperCase() : null) : profile.gstin,
         payoutDetails: dto.payoutDetails !== undefined ? (dto.payoutDetails as any) : profile.payoutDetails,
       },
     });
@@ -391,8 +399,8 @@ export class SellerService {
       throw new NotFoundException('Seller profile not found');
     }
 
-    if (profile.status === SellerStatus.BLOCKED) {
-      throw new ForbiddenException('Blocked seller accounts cannot submit documents');
+    if (profile.status === SellerStatus.BLOCKED || profile.status === SellerStatus.SUSPENDED) {
+      throw new ForbiddenException(`${profile.status} seller accounts cannot submit documents`);
     }
 
     let activeVerification = profile.verifications[0];
@@ -552,8 +560,8 @@ export class SellerService {
       throw new NotFoundException('Seller profile not found');
     }
 
-    if (profile.status === SellerStatus.BLOCKED) {
-      throw new ForbiddenException('Blocked sellers cannot resubmit verification');
+    if (profile.status === SellerStatus.BLOCKED || profile.status === SellerStatus.SUSPENDED) {
+      throw new ForbiddenException(`${profile.status} sellers cannot resubmit verification`);
     }
 
     const latest = profile.verifications[0];
@@ -790,6 +798,12 @@ export class SellerService {
       newValue: { status: SellerStatus.APPROVED, verificationId: latestVerification.id },
     });
 
+    try {
+      await this.notificationService?.notifySellerRegistration(seller.userId, true);
+    } catch (err) {
+      this.logger.warn(`Failed to send seller approval notification: ${(err as Error).message}`);
+    }
+
     return {
       success: true,
       data: {
@@ -857,6 +871,16 @@ export class SellerService {
         rejectionReason: dto.rejectionReason,
       },
     });
+
+    try {
+      await this.notificationService?.notifySellerRegistration(
+        seller.userId,
+        false,
+        dto.rejectionReason,
+      );
+    } catch (err) {
+      this.logger.warn(`Failed to send seller rejection notification: ${(err as Error).message}`);
+    }
 
     return {
       success: true,

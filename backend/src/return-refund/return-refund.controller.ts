@@ -55,10 +55,9 @@ export class ReturnRefundController {
     @Param('orderItemId') orderItemId: string,
     @Body() dto: CreateReturnRequestDto,
   ) {
-    // If orderId is omitted in URL, service will look up orderItem and orderId
     return this.returnRefundService.createReturnRequest(
       req.user.sub,
-      '',
+      undefined,
       orderItemId,
       dto,
     );

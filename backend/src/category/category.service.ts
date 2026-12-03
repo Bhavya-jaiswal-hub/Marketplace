@@ -3,10 +3,13 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import { AuditService } from '../audit/audit.service';
+import { NotificationService } from '../notification/notification.service';
 import {
   AssignCategoryDto,
   CategoryRequestDto,
@@ -31,9 +34,12 @@ import {
 
 @Injectable()
 export class CategoryService {
+  private readonly logger = new Logger(CategoryService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
+    @Optional() private readonly notificationService?: NotificationService,
   ) {}
 
   // ================= PUBLIC CATEGORY BROWSING =================
@@ -96,6 +102,7 @@ export class CategoryService {
           },
         },
         subcategories: {
+          where: { isActive: true },
           include: {
             sizeSet: {
               include: {
@@ -107,14 +114,10 @@ export class CategoryService {
             },
           },
         },
-        commissions: {
-          where: { status: CommissionStatus.ACTIVE },
-          take: 1,
-        },
       },
     });
 
-    if (!category) {
+    if (!category || !category.isActive) {
       throw new NotFoundException('Category not found');
     }
 
@@ -637,7 +640,7 @@ export class CategoryService {
   async approveCategoryRequest(adminUserId: string, requestId: string): Promise<any> {
     const request = await this.prisma.sellerCategory.findUnique({
       where: { id: requestId },
-      include: { seller: true },
+      include: { seller: true, category: true },
     });
 
     if (!request) {
@@ -666,6 +669,18 @@ export class CategoryService {
       newValue: { status: SellerCategoryStatus.APPROVED },
     });
 
+    try {
+      if (request.seller?.userId) {
+        await this.notificationService?.notifyCategoryDecision(
+          request.seller.userId,
+          (request as any).category?.name || 'Category',
+          'APPROVED',
+        );
+      }
+    } catch (err) {
+      this.logger.warn(`Failed to send category approval notification: ${(err as Error).message}`);
+    }
+
     return {
       success: true,
       data: { request: updated },
@@ -678,7 +693,10 @@ export class CategoryService {
     requestId: string,
     dto: RejectCategoryRequestDto,
   ): Promise<any> {
-    const request = await this.prisma.sellerCategory.findUnique({ where: { id: requestId } });
+    const request = await this.prisma.sellerCategory.findUnique({
+      where: { id: requestId },
+      include: { seller: true, category: true },
+    });
     if (!request) {
       throw new NotFoundException('Category request not found');
     }
@@ -705,6 +723,19 @@ export class CategoryService {
       },
     });
 
+    try {
+      if ((request as any).seller?.userId) {
+        await this.notificationService?.notifyCategoryDecision(
+          (request as any).seller.userId,
+          (request as any).category?.name || 'Category',
+          'REJECTED',
+          dto.rejectionReason,
+        );
+      }
+    } catch (err) {
+      this.logger.warn(`Failed to send category rejection notification: ${(err as Error).message}`);
+    }
+
     return {
       success: true,
       data: { request: updated },
@@ -725,6 +756,7 @@ export class CategoryService {
           categoryId,
         },
       },
+      include: { seller: true, category: true },
     });
 
     if (!permission) {
@@ -763,6 +795,19 @@ export class CategoryService {
         revocationReason: dto.revocationReason,
       },
     });
+
+    try {
+      if ((permission as any).seller?.userId) {
+        await this.notificationService?.notifyCategoryDecision(
+          (permission as any).seller.userId,
+          (permission as any).category?.name || 'Category',
+          'REVOKED',
+          dto.revocationReason,
+        );
+      }
+    } catch (err) {
+      this.logger.warn(`Failed to send category revocation notification: ${(err as Error).message}`);
+    }
 
     return {
       success: true,
@@ -941,6 +986,36 @@ export class CategoryService {
       success: true,
       data: { sizeSet },
       message: 'Size set retrieved successfully',
+    };
+  }
+
+  async getCategorySizeSet(categoryId: string): Promise<any> {
+    const category = await this.prisma.category.findUnique({
+      where: { id: categoryId },
+      include: {
+        sizeSet: {
+          include: {
+            values: {
+              where: { isActive: true },
+              orderBy: { sortOrder: 'asc' },
+            },
+          },
+        },
+      },
+    });
+
+    if (!category || !category.isActive) {
+      throw new NotFoundException('Category not found');
+    }
+
+    return {
+      success: true,
+      data: {
+        categoryId: category.id,
+        categoryName: category.name,
+        sizeSet: category.sizeSet || null,
+      },
+      message: 'Category size set retrieved successfully',
     };
   }
 

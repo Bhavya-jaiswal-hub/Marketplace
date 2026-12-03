@@ -22,8 +22,10 @@ import {
   InitiateCheckoutDto,
   OrderQueryDto,
   ReportNotReceivedDto,
+  SellerOrderQueryDto,
   SubmitDisputeProofDto,
   UpdateFulfillmentStatusDto,
+  UpdateShippingSettingsDto,
 } from './dto';
 
 @Controller()
@@ -95,9 +97,9 @@ export class OrderController {
   @Roles('SELLER')
   async listSellerOrders(
     @Req() req: AuthenticatedRequest,
-    @Query() query: OrderQueryDto,
+    @Query() query: SellerOrderQueryDto,
   ) {
-    return this.orderService.listSellerOrders(req.user.sub, query);
+    return this.orderService.listSellerOrders(req.user.sub, query as any);
   }
 
   @Patch('sellers/me/orders/:orderId/items/:orderItemId/status')
@@ -166,5 +168,22 @@ export class OrderController {
       orderItemId,
       dto,
     );
+  }
+
+  // ================= ADMIN SHIPPING SETTINGS =================
+
+  @Get('admin/settings/shipping')
+  @Roles('SUPER_ADMIN', 'ADMIN')
+  async getShippingSettings() {
+    return this.orderService.getShippingSettings();
+  }
+
+  @Patch('admin/settings/shipping')
+  @Roles('SUPER_ADMIN')
+  async updateShippingSettings(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: UpdateShippingSettingsDto,
+  ) {
+    return this.orderService.updateShippingSettings(req.user.sub, dto);
   }
 }

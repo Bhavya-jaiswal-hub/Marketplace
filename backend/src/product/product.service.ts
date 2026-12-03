@@ -19,7 +19,7 @@ import {
   UpdateProductVariantDto,
   AdminTakedownDto,
 } from './dto';
-import { Prisma, ProductStatus, SellerStatus, StockChangeType } from '@prisma/client';
+import { Prisma, ProductStatus, SellerStatus, SellerType, StockChangeType } from '@prisma/client';
 
 @Injectable()
 export class ProductService {
@@ -30,6 +30,37 @@ export class ProductService {
   ) {}
 
   // ================= SELLER PRODUCT CRUD =================
+
+  async createAdminProduct(adminUserId: string, dto: CreateProductDto): Promise<any> {
+    let seller = await this.prisma.sellerProfile.findUnique({
+      where: { userId: adminUserId },
+    });
+
+    if (!seller) {
+      const user = await (this.prisma as any).user?.findUnique?.({
+        where: { id: adminUserId },
+      });
+      seller = await this.prisma.sellerProfile.create({
+        data: {
+          userId: adminUserId,
+          sellerType: SellerType.BUSINESS,
+          businessName: user?.fullName || 'Platform Direct Retail',
+          displayName: 'Platform Official',
+          contactEmail: user?.email || `admin-${adminUserId}@marketplace.local`,
+          status: SellerStatus.APPROVED,
+        },
+      });
+    } else if (seller.status !== SellerStatus.APPROVED) {
+      seller = await this.prisma.sellerProfile.update({
+        where: { id: seller.id },
+        data: { status: SellerStatus.APPROVED },
+      });
+    }
+
+    return this.createProductForSeller(adminUserId, seller, dto, {
+      bypassCategoryApproval: true,
+    });
+  }
 
   async createProduct(userId: string, dto: CreateProductDto): Promise<any> {
     const seller = await this.prisma.sellerProfile.findUnique({ where: { userId } });
@@ -43,16 +74,29 @@ export class ProductService {
       );
     }
 
-    // Verify category exists and seller has approved category permission
-    const hasCategoryPermission = await this.categoryService.hasSellerApprovedCategory(
-      seller.id,
-      dto.categoryId,
-    );
+    return this.createProductForSeller(userId, seller, dto, {
+      bypassCategoryApproval: false,
+    });
+  }
 
-    if (!hasCategoryPermission) {
-      throw new ForbiddenException(
-        'You do not have approved permission to sell products under this category',
+  private async createProductForSeller(
+    userId: string,
+    seller: any,
+    dto: CreateProductDto,
+    options: { bypassCategoryApproval: boolean },
+  ): Promise<any> {
+    if (!options.bypassCategoryApproval) {
+      // Verify category exists and seller has approved category permission
+      const hasCategoryPermission = await this.categoryService.hasSellerApprovedCategory(
+        seller.id,
+        dto.categoryId,
       );
+
+      if (!hasCategoryPermission) {
+        throw new ForbiddenException(
+          'You do not have approved permission to sell products under this category',
+        );
+      }
     }
 
     // Fetch category with size set
@@ -319,6 +363,22 @@ export class ProductService {
 
     if (product.sellerId !== seller.id) {
       throw new ForbiddenException('You are not authorized to update this product');
+    }
+
+    if (product.status === ProductStatus.REMOVED_BY_ADMIN) {
+      throw new ForbiddenException(
+        'Cannot update a product that has been removed by Admin',
+      );
+    }
+
+    if (
+      dto.status &&
+      (dto.status === ProductStatus.REMOVED_BY_ADMIN ||
+        dto.status === ProductStatus.SOFT_DELETED)
+    ) {
+      throw new ForbiddenException(
+        `Cannot set product status to ${dto.status} via update`,
+      );
     }
 
     // If category changed, verify permission for new category
@@ -608,6 +668,12 @@ export class ProductService {
 
     if (product.sellerId !== seller.id) {
       throw new ForbiddenException('You are not authorized to modify this product');
+    }
+
+    if (product.status === ProductStatus.REMOVED_BY_ADMIN) {
+      throw new ForbiddenException(
+        'Cannot change status of a product that has been removed by Admin',
+      );
     }
 
     const updated = await this.prisma.product.update({
@@ -1029,6 +1095,12 @@ export class ProductService {
       throw new ForbiddenException('You are not authorized to modify this product');
     }
 
+    if (product.status === ProductStatus.REMOVED_BY_ADMIN) {
+      throw new ForbiddenException(
+        'Cannot change status of a product that has been removed by Admin',
+      );
+    }
+
     if (dto.variantId) {
       const variant = await this.prisma.productVariant.findUnique({
         where: { id: dto.variantId },
@@ -1123,6 +1195,12 @@ export class ProductService {
       throw new ForbiddenException('You are not authorized to modify this product');
     }
 
+    if (product.status === ProductStatus.REMOVED_BY_ADMIN) {
+      throw new ForbiddenException(
+        'Cannot change status of a product that has been removed by Admin',
+      );
+    }
+
     const specifications = await this.prisma.$transaction(async (tx) => {
       await tx.productSpecification.deleteMany({ where: { productId } });
 
@@ -1180,6 +1258,12 @@ export class ProductService {
 
     if (product.sellerId !== seller.id) {
       throw new ForbiddenException('You are not authorized to modify this product');
+    }
+
+    if (product.status === ProductStatus.REMOVED_BY_ADMIN) {
+      throw new ForbiddenException(
+        'Cannot change status of a product that has been removed by Admin',
+      );
     }
 
     // Validate size against category size set
@@ -1349,6 +1433,12 @@ export class ProductService {
       throw new ForbiddenException('You are not authorized to modify this product');
     }
 
+    if (product.status === ProductStatus.REMOVED_BY_ADMIN) {
+      throw new ForbiddenException(
+        'Cannot change status of a product that has been removed by Admin',
+      );
+    }
+
     const variant = await this.prisma.productVariant.findUnique({
       where: { id: variantId },
       include: { inventory: true },
@@ -1369,6 +1459,24 @@ export class ProductService {
           );
         }
         sizeSetValueId = matched.id;
+      }
+    }
+
+    const nextSize = dto.size ? dto.size.trim() : variant.size;
+    const nextColor = dto.color ? dto.color.trim() : variant.color;
+    if (nextSize !== variant.size || nextColor !== variant.color) {
+      const duplicateCombo = await this.prisma.productVariant.findFirst({
+        where: {
+          productId,
+          size: nextSize,
+          color: nextColor,
+          id: { not: variantId },
+        },
+      });
+      if (duplicateCombo) {
+        throw new ConflictException(
+          `Variant with size '${nextSize}' and color '${nextColor}' already exists for this product`,
+        );
       }
     }
 
@@ -1470,6 +1578,12 @@ export class ProductService {
 
     if (product.sellerId !== seller.id) {
       throw new ForbiddenException('You are not authorized to modify this product');
+    }
+
+    if (product.status === ProductStatus.REMOVED_BY_ADMIN) {
+      throw new ForbiddenException(
+        'Cannot change status of a product that has been removed by Admin',
+      );
     }
 
     const variant = await this.prisma.productVariant.findUnique({ where: { id: variantId } });

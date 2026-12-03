@@ -34,6 +34,11 @@ import { PrismaModule } from './prisma.module';
         name: 'auth',
         ttl: 900000, // 15 minutes
         limit: 10, // 10 requests per 15 minutes
+        skipIf: (context) => {
+          const req = context.switchToHttp().getRequest();
+          const url: string = req?.url || '';
+          return !url.includes('/auth');
+        },
       },
     ]),
     PrismaModule,

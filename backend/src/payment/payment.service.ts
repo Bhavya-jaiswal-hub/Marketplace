@@ -4,6 +4,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import * as crypto from 'crypto';
 import {
@@ -16,6 +17,7 @@ import {
 import { PrismaService } from '../prisma.service';
 import { InventoryService } from '../inventory/inventory.service';
 import { AuditService } from '../audit/audit.service';
+import { NotificationService } from '../notification/notification.service';
 import { ConfirmPaymentDto, ReconcilePaymentDto } from './dto';
 
 @Injectable()
@@ -30,7 +32,55 @@ export class PaymentService {
     private readonly prisma: PrismaService,
     private readonly inventoryService: InventoryService,
     private readonly audit: AuditService,
+    @Optional() private readonly notificationService?: NotificationService,
   ) {}
+
+  private async dispatchOrderPlacedNotification(
+    order: { id: string; orderNumber: string; customerId: string; orderItems: Array<{ sellerId: string }> },
+    customerUserId?: string,
+  ): Promise<void> {
+    if (!this.notificationService) return;
+    try {
+      let targetCustomerUserId = customerUserId;
+      if (!targetCustomerUserId) {
+        const cust = await (this.prisma as any).customerProfile?.findUnique?.({
+          where: { id: order.customerId },
+        });
+        targetCustomerUserId = cust?.userId;
+      }
+      if (!targetCustomerUserId) return;
+
+      const sellerIds = Array.from(new Set(order.orderItems.map((i) => i.sellerId)));
+      const sellers =
+        sellerIds.length > 0
+          ? await (this.prisma as any).sellerProfile?.findMany?.({
+              where: { id: { in: sellerIds } },
+            })
+          : [];
+      const sellerUserIds = (sellers || [])
+        .map((s: any) => s.userId)
+        .filter(Boolean);
+
+      await this.notificationService.notifyOrderPlaced(
+        targetCustomerUserId,
+        order.id,
+        order.orderNumber,
+        sellerUserIds,
+      );
+    } catch (err) {
+      this.logger.warn(
+        `Failed to send order placed notification: ${(err as Error).message}`,
+      );
+    }
+  }
+
+  private timingSafeEqualStr(a: string, b: string): boolean {
+    if (!a || !b) return false;
+    const bufA = Buffer.from(a, 'utf8');
+    const bufB = Buffer.from(b, 'utf8');
+    if (bufA.length !== bufB.length) return false;
+    return crypto.timingSafeEqual(bufA, bufB);
+  }
 
   async verifyClientPayment(userId: string, dto: ConfirmPaymentDto) {
     // 1. Verify Razorpay cryptographic signature
@@ -39,7 +89,7 @@ export class PaymentService {
       .update(`${dto.razorpayOrderId}|${dto.razorpayPaymentId}`)
       .digest('hex');
 
-    if (expectedSignature !== dto.razorpaySignature) {
+    if (!this.timingSafeEqualStr(expectedSignature, dto.razorpaySignature)) {
       this.logger.warn(
         `Invalid Razorpay signature for payment reference: ${dto.paymentReference}`,
       );
@@ -173,6 +223,8 @@ export class PaymentService {
       },
     });
 
+    await this.dispatchOrderPlacedNotification(paymentPending.order, userId);
+
     return {
       success: true,
       data: {
@@ -187,16 +239,25 @@ export class PaymentService {
     };
   }
 
-  async handleRazorpayWebhook(payload: any, signature: string) {
-    const rawPayloadString =
-      typeof payload === 'string' ? payload : JSON.stringify(payload);
+  async handleRazorpayWebhook(
+    payload: any,
+    signature: string,
+    rawBody?: string | Buffer,
+  ) {
+    const rawPayloadString = rawBody
+      ? typeof rawBody === 'string'
+        ? rawBody
+        : rawBody.toString('utf8')
+      : typeof payload === 'string'
+        ? payload
+        : JSON.stringify(payload);
 
     const expectedSignature = crypto
       .createHmac('sha256', this.razorpayWebhookSecret)
       .update(rawPayloadString)
       .digest('hex');
 
-    if (expectedSignature !== signature) {
+    if (!this.timingSafeEqualStr(expectedSignature, signature)) {
       this.logger.warn('Rejected Razorpay webhook with invalid signature');
       throw new BadRequestException('Invalid webhook signature');
     }
@@ -274,6 +335,8 @@ export class PaymentService {
                 data: { status: OrderItemStatus.PLACED },
               });
             }
+
+            await this.dispatchOrderPlacedNotification(paymentPending.order);
           }
         }
       }
@@ -310,7 +373,67 @@ export class PaymentService {
     return { received: true };
   }
 
+  async releaseExpiredReservations(now: Date = new Date()): Promise<{
+    releasedCount: number;
+    releasedOrderIds: string[];
+  }> {
+    const expired = await (this.prisma as any).paymentPending?.findMany?.({
+      where: {
+        status: PaymentStatus.PENDING,
+        expiresAt: { lt: now },
+      },
+      include: {
+        order: {
+          include: { orderItems: true },
+        },
+      },
+    });
+
+    if (!expired || expired.length === 0) {
+      return { releasedCount: 0, releasedOrderIds: [] };
+    }
+
+    const releasedOrderIds: string[] = [];
+    for (const pending of expired) {
+      await this.prisma.paymentPending.update({
+        where: { id: pending.id },
+        data: { status: PaymentStatus.FAILED },
+      });
+
+      if (pending.order) {
+        await this.inventoryService.releaseReservation({
+          reservationId: pending.order.orderNumber,
+          items: (pending.order.orderItems || []).map((item: any) => ({
+            variantId: item.variantId,
+            quantity: item.quantity,
+          })),
+        });
+
+        await this.prisma.order.update({
+          where: { id: pending.order.id },
+          data: {
+            paymentStatus: PaymentStatus.FAILED,
+            orderStatus: OrderStatus.CANCELLED,
+          },
+        });
+        releasedOrderIds.push(pending.order.id);
+      }
+    }
+
+    this.logger.log(
+      `Released ${releasedOrderIds.length} expired checkout reservation(s)`,
+    );
+    return {
+      releasedCount: releasedOrderIds.length,
+      releasedOrderIds,
+    };
+  }
+
   async getPaymentStatus(userId: string, paymentReference: string) {
+    const customer = await this.prisma.customerProfile.findUnique({
+      where: { userId },
+    });
+
     const payment = await this.prisma.paymentPending.findUnique({
       where: { paymentReference },
       include: {
@@ -328,6 +451,12 @@ export class PaymentService {
 
     if (!payment) {
       throw new NotFoundException('Payment attempt not found');
+    }
+
+    if (!customer || payment.customerId !== customer.id) {
+      throw new ForbiddenException(
+        'You are not authorized to view this payment status',
+      );
     }
 
     return {

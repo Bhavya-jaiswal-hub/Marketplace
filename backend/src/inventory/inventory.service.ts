@@ -166,43 +166,47 @@ export class InventoryService {
       throw new ForbiddenException('You are not authorized to adjust inventory for this variant');
     }
 
-    const previousQuantity = variant.inventory?.availableQuantity ?? variant.stockQuantity;
-    let newQuantity: number;
-    let changeType: StockChangeType = StockChangeType.MANUAL_ADJUSTMENT;
-
     const mode = dto.mode || StockAdjustmentMode.SET;
-    if (mode === StockAdjustmentMode.SET) {
-      newQuantity = dto.quantity;
-      changeType =
-        newQuantity >= previousQuantity
-          ? StockChangeType.STOCK_ADDED
-          : StockChangeType.STOCK_REMOVED;
-    } else if (mode === StockAdjustmentMode.ADD) {
-      newQuantity = previousQuantity + dto.quantity;
-      changeType = StockChangeType.STOCK_ADDED;
-    } else if (mode === StockAdjustmentMode.REMOVE) {
-      newQuantity = previousQuantity - dto.quantity;
-      changeType = StockChangeType.STOCK_REMOVED;
-    } else {
-      throw new BadRequestException('Invalid adjustment mode');
-    }
-
-    if (newQuantity < 0) {
-      throw new BadRequestException(
-        `Insufficient stock for adjustment. Current available: ${previousQuantity}, Requested reduction: ${dto.quantity}`,
-      );
-    }
-
-    const quantityChange = newQuantity - previousQuantity;
     const lowStockThreshold = dto.lowStockThreshold ?? variant.lowStockThreshold;
 
-    const updated = await this.prisma.$transaction(async (tx) => {
-      let inv = variant.inventory;
+    const { updated, previousQuantity, newQuantity, quantityChange } = await this.prisma.$transaction(async (tx) => {
+      let inv =
+        (typeof tx.inventory?.findUnique === 'function'
+          ? await tx.inventory.findUnique({ where: { variantId } })
+          : null) ?? variant.inventory;
+      const prevQty = inv?.availableQuantity ?? variant.stockQuantity;
+      let nextQty: number;
+      let changeType: StockChangeType = StockChangeType.MANUAL_ADJUSTMENT;
+
+      if (mode === StockAdjustmentMode.SET) {
+        nextQty = dto.quantity;
+        changeType =
+          nextQty >= prevQty
+            ? StockChangeType.STOCK_ADDED
+            : StockChangeType.STOCK_REMOVED;
+      } else if (mode === StockAdjustmentMode.ADD) {
+        nextQty = prevQty + dto.quantity;
+        changeType = StockChangeType.STOCK_ADDED;
+      } else if (mode === StockAdjustmentMode.REMOVE) {
+        nextQty = prevQty - dto.quantity;
+        changeType = StockChangeType.STOCK_REMOVED;
+      } else {
+        throw new BadRequestException('Invalid adjustment mode');
+      }
+
+      if (nextQty < 0) {
+        throw new BadRequestException(
+          `Insufficient stock for adjustment. Current available: ${prevQty}, Requested reduction: ${dto.quantity}`,
+        );
+      }
+
+      const qtyChange = nextQty - prevQty;
+
       if (!inv) {
         inv = await tx.inventory.create({
           data: {
             variantId,
-            availableQuantity: newQuantity,
+            availableQuantity: nextQty,
             reservedQuantity: 0,
             lowStockThreshold,
           },
@@ -211,7 +215,7 @@ export class InventoryService {
         inv = await tx.inventory.update({
           where: { id: inv.id },
           data: {
-            availableQuantity: newQuantity,
+            availableQuantity: nextQty,
             lowStockThreshold,
           },
         });
@@ -220,7 +224,7 @@ export class InventoryService {
       await tx.productVariant.update({
         where: { id: variantId },
         data: {
-          stockQuantity: newQuantity,
+          stockQuantity: nextQty,
           lowStockThreshold,
         },
       });
@@ -230,15 +234,15 @@ export class InventoryService {
           inventoryId: inv.id,
           variantId,
           changeType,
-          quantityChange,
-          previousQuantity,
-          newQuantity,
+          quantityChange: qtyChange,
+          previousQuantity: prevQty,
+          newQuantity: nextQty,
           reason: dto.reason.trim(),
           referenceId: dto.referenceId?.trim() || null,
         },
       });
 
-      return inv;
+      return { updated: inv, previousQuantity: prevQty, newQuantity: nextQty, quantityChange: qtyChange };
     });
 
     await this.auditService.logAction({
@@ -543,6 +547,18 @@ export class InventoryService {
   async confirmReservation(dto: ConfirmReservationDto): Promise<any> {
     return this.prisma.$transaction(async (tx) => {
       for (const item of dto.items) {
+        const alreadyConfirmed =
+          typeof tx.inventoryHistory?.findFirst === 'function'
+            ? await tx.inventoryHistory.findFirst({
+                where: {
+                  referenceId: dto.reservationId,
+                  variantId: item.variantId,
+                  changeType: StockChangeType.RESERVATION_CONFIRMED,
+                },
+              })
+            : null;
+        if (alreadyConfirmed) continue;
+
         const inv = await tx.inventory.findUnique({
           where: { variantId: item.variantId },
         });
@@ -580,6 +596,18 @@ export class InventoryService {
   async releaseReservation(dto: ReleaseReservationDto): Promise<any> {
     return this.prisma.$transaction(async (tx) => {
       for (const item of dto.items) {
+        const alreadyReleased =
+          typeof tx.inventoryHistory?.findFirst === 'function'
+            ? await tx.inventoryHistory.findFirst({
+                where: {
+                  referenceId: dto.reservationId,
+                  variantId: item.variantId,
+                  changeType: StockChangeType.RESERVATION_RELEASED,
+                },
+              })
+            : null;
+        if (alreadyReleased) continue;
+
         const inv = await tx.inventory.findUnique({
           where: { variantId: item.variantId },
         });
@@ -630,25 +658,25 @@ export class InventoryService {
     returnRequestId: string,
     changedBy: string,
   ): Promise<any> {
-    const inv = await this.prisma.inventory.findUnique({
-      where: { variantId },
-    });
-    if (!inv) {
-      throw new NotFoundException(`Inventory record not found for variant ${variantId}`);
-    }
+    const { updated, previousQuantity, newQuantity } = await this.prisma.$transaction(async (tx) => {
+      const inv = await tx.inventory.findUnique({
+        where: { variantId },
+      });
+      if (!inv) {
+        throw new NotFoundException(`Inventory record not found for variant ${variantId}`);
+      }
 
-    const previousQuantity = inv.availableQuantity;
-    const newQuantity = previousQuantity + quantity;
+      const prevQty = inv.availableQuantity;
+      const nextQty = prevQty + quantity;
 
-    const updated = await this.prisma.$transaction(async (tx) => {
       const updatedInv = await tx.inventory.update({
         where: { id: inv.id },
-        data: { availableQuantity: newQuantity },
+        data: { availableQuantity: nextQty },
       });
 
       await tx.productVariant.update({
         where: { id: variantId },
-        data: { stockQuantity: newQuantity },
+        data: { stockQuantity: nextQty },
       });
 
       await tx.inventoryHistory.create({
@@ -657,14 +685,14 @@ export class InventoryService {
           variantId,
           changeType: StockChangeType.RETURN_RESTOCK,
           quantityChange: quantity,
-          previousQuantity,
-          newQuantity,
+          previousQuantity: prevQty,
+          newQuantity: nextQty,
           reason: `Restocked from accepted return request ${returnRequestId}`,
           referenceId: returnRequestId,
         },
       });
 
-      return updatedInv;
+      return { updated: updatedInv, previousQuantity: prevQty, newQuantity: nextQty };
     });
 
     await this.auditService.logAction({

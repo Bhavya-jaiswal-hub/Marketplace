@@ -4,9 +4,11 @@ import {
   BadRequestException,
   ForbiddenException,
   Logger,
+  Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import { AuditService } from '../audit/audit.service';
+import { NotificationService } from '../notification/notification.service';
 import {
   PreviewSettlementDto,
   CreateSettlementDto,
@@ -38,6 +40,7 @@ export class SettlementService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
+    @Optional() private readonly notificationService?: NotificationService,
   ) {}
 
   // ================= 1. ELIGIBILITY & PREVIEW =================
@@ -546,6 +549,24 @@ export class SettlementService {
         payoutReference: finalReference,
       },
     });
+
+    try {
+      const seller = await (this.prisma as any).sellerProfile?.findUnique?.({
+        where: { id: settlement.sellerId },
+      });
+      if (seller?.userId) {
+        await this.notificationService?.notifySettlementCompleted(
+          seller.userId,
+          settlement.settlementNumber,
+          payoutAmount,
+          finalReference,
+        );
+      }
+    } catch (err) {
+      this.logger.warn(
+        `Failed to send settlement completed notification: ${(err as Error).message}`,
+      );
+    }
 
     return {
       success: true,

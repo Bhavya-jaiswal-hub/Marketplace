@@ -204,8 +204,9 @@ export class SellerController {
       userAgent,
     );
 
+    const safeFileName = file.fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
     res.header('Content-Type', file.mimeType);
-    res.header('Content-Disposition', `attachment; filename="${file.fileName}"`);
+    res.header('Content-Disposition', `attachment; filename="${safeFileName}"`);
     res.send(file.buffer);
   }
 }

@@ -5,9 +5,10 @@ import { AuthModule } from '../auth/auth.module';
 import { AuditModule } from '../audit/audit.module';
 import { InventoryModule } from '../inventory/inventory.module';
 import { PrismaService } from '../prisma.service';
+import { NotificationModule } from '../notification/notification.module';
 
 @Module({
-  imports: [AuthModule, AuditModule, InventoryModule],
+  imports: [AuthModule, AuditModule, InventoryModule, NotificationModule],
   controllers: [ReturnRefundController],
   providers: [ReturnRefundService, PrismaService],
   exports: [ReturnRefundService],

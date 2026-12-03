@@ -6,11 +6,22 @@ import { AuthService } from './auth.service';
 import { AuthGuard } from './auth.guard';
 import { RolesGuard } from './roles.guard';
 
+const getJwtAccessSecret = (): string => {
+  const secret = process.env.JWT_ACCESS_SECRET;
+  if (!secret) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('JWT_ACCESS_SECRET must be set in production');
+    }
+    return 'marketplace-default-dev-secret-key-32';
+  }
+  return secret;
+};
+
 @Global()
 @Module({
   imports: [
     JwtModule.register({
-      secret: process.env.JWT_ACCESS_SECRET ?? 'marketplace-default-dev-secret-key-32',
+      secret: getJwtAccessSecret(),
       signOptions: { expiresIn: '15m' },
     }),
     EmailModule,

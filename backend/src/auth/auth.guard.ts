@@ -17,18 +17,27 @@ export class AuthGuard implements CanActivate {
       throw new UnauthorizedException('Authentication required');
     }
 
+    let payload: any;
     try {
-      const payload = this.jwtService.verify(authorization.substring(7));
-      request.user = {
-        ...payload,
-        role: payload.role || payload.roleName,
-        roleName: payload.roleName || payload.role,
-      };
-      const session = await this.prisma.session.findFirst({ where: { id: request.user.sessionId, userId: request.user.sub, status: 'ACTIVE', expiresAt: { gt: new Date() } } });
-      if (!session) throw new UnauthorizedException('Session is no longer active');
-      return true;
+      payload = this.jwtService.verify(authorization.substring(7));
     } catch {
       throw new UnauthorizedException('Invalid access token');
     }
+
+    request.user = {
+      ...payload,
+      role: payload.role || payload.roleName,
+      roleName: payload.roleName || payload.role,
+    };
+    const session = await this.prisma.session.findFirst({
+      where: {
+        id: request.user.sessionId,
+        userId: request.user.sub,
+        status: 'ACTIVE',
+        expiresAt: { gt: new Date() },
+      },
+    });
+    if (!session) throw new UnauthorizedException('Session is no longer active');
+    return true;
   }
 }

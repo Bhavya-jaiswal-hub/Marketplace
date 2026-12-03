@@ -3,6 +3,7 @@ import {
   IsArray,
   IsBoolean,
   IsEnum,
+  IsIn,
   IsInt,
   IsNotEmpty,
   IsNumber,
@@ -285,11 +286,11 @@ export class ProductQueryDto {
   @IsOptional()
   status?: ProductStatus;
 
-  @IsString()
+  @IsIn(['createdAt', 'updatedAt', 'price', 'name'])
   @IsOptional()
   sortBy?: string = 'createdAt';
 
-  @IsString()
+  @IsIn(['asc', 'desc'])
   @IsOptional()
   sortOrder?: 'asc' | 'desc' = 'desc';
 }

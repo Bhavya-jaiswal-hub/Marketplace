@@ -247,7 +247,18 @@ export class ProductController {
     return this.productService.deleteProductVariant(req.user.sub, productId, variantId);
   }
 
-  // ================= ADMIN PRODUCT MODERATION TAKEDOWN =================
+  // ================= ADMIN PRODUCT DIRECT RETAIL & MODERATION =================
+
+  @Post('admin/products')
+  @UseGuards(AuthGuard, RolesGuard)
+  @Roles('SUPER_ADMIN', 'ADMIN')
+  @HttpCode(HttpStatus.CREATED)
+  async createAdminProduct(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: CreateProductDto,
+  ): Promise<any> {
+    return this.productService.createAdminProduct(req.user.sub, dto);
+  }
 
   @Post('admin/products/:productId/takedown')
   @UseGuards(AuthGuard, RolesGuard)

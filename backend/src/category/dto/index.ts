@@ -14,7 +14,7 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import { SellerCategoryStatus } from '@prisma/client';
 
 export class CreateCategoryDto {
@@ -181,8 +181,8 @@ export class AddSizeSetValueDto {
 }
 
 export class SizeSetQueryDto {
+  @Transform(({ value }) => value === 'true' || value === true)
   @IsBoolean()
   @IsOptional()
-  @Type(() => Boolean)
   includeInactive?: boolean;
 }
